@@ -38,7 +38,7 @@ No driver or elevation needed for measurements. No network settings changed. SQL
 
 React → two argument-free Tauri commands → Rust UDP probes and SQLite. Two threads sample concurrently at 100 ms after each response or timeout. Each probe has a random 64-byte challenge. XChaCha20-Poly1305 protects message type, timestamp and contents with random 192-bit nonces. The relay unwraps a fixed-size request and forwards the inner encrypted echo to its configured endpoint. All three peers share trust. Servers reject stale frames outside ±10 seconds and cache accepted nonces in memory. A restart loses replay state. The 100 accepted frames/sec global cap and serial relay are for one lab client. No forward secrecy, durable replay store, per-client isolation, automatic key rotation or public deployment.
 
-Missed probes include invalid responses, socket failures and 500 ms timeouts. Late replies can affect subsequent samples. Jitter means mean absolute delta between successful RTTs. Percentiles use nearest rank. Relay candidacy requires 32 of 40 ordinal pairs faster by over 5 ms, at least 38 relay responses, no higher miss rate and lower p95 and EWMA (α=0.2). Ordinal pairs can drift during loss. This heuristic has no calibrated confidence. No switch is performed.
+Missed probes include invalid responses, socket failures and 500 ms timeouts. Late replies can affect subsequent samples. Jitter means mean absolute delta between successful RTTs. Percentiles use nearest rank. Relay candidacy requires 32 of 40 ordinal pairs faster by over 5 ms, at least 38 relay responses, no higher miss rate and lower mean, p95 and EWMA (α=0.2). Ordinal pairs can drift during loss. This heuristic has no calibrated confidence. No switch is performed.
 
 ## Research and progress
 

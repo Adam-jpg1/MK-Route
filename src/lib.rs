@@ -85,7 +85,7 @@ pub fn serve(bind: SocketAddr, target: Option<SocketAddr>) -> Result<()> {
             continue;
         }
         let kind = if upstream.is_some() { 2 } else { 0 };
-        if n != 113 + kind as usize / 2 * 49 {
+        if n != if upstream.is_some() { 162 } else { 113 } {
             continue;
         }
         let Some(body) = open(&c, &buf[..n], kind) else {
@@ -163,6 +163,22 @@ pub fn history() -> Result<Vec<String>> {
     let rows = q.query_map([], |r| r.get(0))?;
     Ok(rows.collect::<Result<_, _>>()?)
 }
+fn compare(direct: &[Option<f64>], via: &[Option<f64>]) -> (Stats, Stats, bool) {
+    let d = stats(direct);
+    let r = stats(via);
+    let wins = direct
+        .iter()
+        .zip(via)
+        .filter(|(a, b)| matches!((a,b),(Some(x),Some(y)) if y + 5.0 < *x))
+        .count();
+    let candidate = wins >= 32
+        && r.received >= 38
+        && r.loss <= d.loss
+        && r.p95 < d.p95
+        && r.avg < d.avg
+        && r.forecast < d.forecast;
+    (d, r, candidate)
+}
 pub fn run() -> Result<String> {
     let target = std::env::var("MK_TARGET")?.parse()?;
     let relay = std::env::var("MK_RELAY")?.parse()?;
@@ -171,18 +187,7 @@ pub fn run() -> Result<String> {
     let via = thread
         .join()
         .map_err(|_| anyhow::anyhow!("probe failed"))??;
-    let d = stats(&direct);
-    let r = stats(&via);
-    let wins = direct
-        .iter()
-        .zip(&via)
-        .filter(|(a, b)| matches!((a,b),(Some(x),Some(y)) if y+5.<*x))
-        .count();
-    let candidate = wins >= 32
-        && r.received >= 38
-        && r.loss <= d.loss
-        && r.p95 < d.p95
-        && r.forecast < d.forecast;
+    let (d, r, candidate) = compare(&direct, &via);
     let report=serde_json::json!({"time":now(),"direct":d,"relay":r,"samples":[direct,via],"candidate":candidate}).to_string();
     db()?.execute("INSERT INTO runs VALUES (?)", [&report])?;
     Ok(report)
@@ -211,5 +216,26 @@ mod tests {
         assert_eq!(s.p95, Some(100.));
         assert_eq!(s.jitter, Some(90.));
         assert_eq!(s.loss, 25.)
+    }
+
+    #[test]
+    fn simulated_routes() {
+        let direct = [Some(50.); 40];
+        let fast = [Some(30.); 40];
+        assert!(compare(&direct, &fast).2);
+        assert!(!compare(&direct, &[None; 40]).2);
+        assert!(!compare(&[None; 40], &fast).2);
+        let mut path = fast;
+        path[8..12].fill(None);
+        assert!(!compare(&direct, &path).2);
+        path = fast;
+        path[30..].fill(Some(49.));
+        assert!(!compare(&direct, &path).2);
+        path = fast;
+        path[38..].fill(Some(150.));
+        assert!(!compare(&direct, &path).2);
+        path = fast;
+        path[0..2].fill(Some(490.));
+        assert!(!compare(&direct, &path).2);
     }
 }
