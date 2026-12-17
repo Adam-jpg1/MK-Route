@@ -1,3 +1,47 @@
+# Private validation report for 03dbc82
+
+The [packaging workflow](https://github.com/Adam-jpg1/MK-Route/actions/runs/50000453109) and [capture workflow](https://github.com/Adam-jpg1/MK-Route/actions/runs/50000452968) passed all six jobs. The unsigned [desktop package](https://github.com/Adam-jpg1/MK-Route/actions/runs/50000453109/artifacts/17090738177) and [capture kit](https://github.com/Adam-jpg1/MK-Route/actions/runs/50000452968/artifacts/17090677430) are temporary GitHub Actions artifacts.
+
+## Controlled Windows results
+
+The stock installer passed installation, launch, uninstall and reinstall. A separate disposable automation build exercised the controls, including relay discovery against a two-entry local approval list, status, authenticated history, diagnostics, explicit and transparent forwarding, abnormal exit, restoration and restart. Windows Server 2022 and 2025 VMs exercised live WinDivert handles, UDP and TCP, IPv4 and IPv6, selected and unrelated traffic, helper shutdown and removal. Rust tests passed 10 of 10. Both Rust audit steps passed and npm reported zero vulnerabilities.
+
+## Linux fault injection
+
+For each build run the following concurrently on an isolated Linux host from the project root. The earlier run used the previous transport before 03dbc82. Each used real local QUIC processes, synthetic wire faults and 30 alternating ingress kills and blackholes.
+
+```sh
+cargo build --locked --release
+MK_STREAMS=12000 python3 benchmarks/cycles.py > streams.log 2>&1 &
+streams=$!
+MK_CYCLES=30 python3 benchmarks/soak.py > recovery.log 2>&1
+recovery=$?
+wait "$streams" && test "$recovery" = 0
+```
+
+| Observed over 393.4 s | Earlier run | 03dbc82 |
+| --- | ---: | ---: |
+| Sent | 38,731 | 38,720 |
+| Delivered | 33,757 | 37,284 |
+| Missing at final sample | 12.84% | 3.71% |
+| Rejoins | 30 | 30 |
+| Switches | 34 | 37 |
+| Extra application datagram copies | 52 | 72 |
+| Destination-visible source sockets | 1 | 1 |
+| Duplicate or out-of-order deliveries | 0 | 0 |
+
+The newer run observed fewer missing packets with more copies and switches. Each build had one trial. Timing, packet counts and injected faults differed, so these results cannot establish a general improvement. Both restart guards passed. In the separate hosted paths_test.py scenario, the first successful reply arrived 527 ms after terminating the primary. Loss and interruptions remain possible.
+
+The new TCP run showed 9 adapter and 7 relay descriptors at both 100 and 12,000 streams. RSS in KiB changed from 5,296 to 5,536 and 5,464 to 5,848 respectively. Active streams returned to zero. Longer allocator profiling is still required.
+
+Hosted Linux loopback p95 round-trip times over 1,000 packets per mode were 0.281 ms direct, 1.018 ms single relay and 1.199 ms with a standby path and common egress. These exclude Windows interception. Neither a physical processing budget nor a WAN gaming benefit has been verified.
+
+## Release decision
+
+Keep the build private. [Endpoint approval](BETA.md#approved-destination-discovery) pins one destination per activation. Automatic game server discovery and multi-destination forwarding remain open. Complete [release gates](RELEASE.md), including individual credential revocation, signing, protected updates, physical Windows lifecycle checks, private WAN trials and approved game testing before public distribution.
+
+---
+
 # Development status • 0.2
 
 ## Audit and fixes
