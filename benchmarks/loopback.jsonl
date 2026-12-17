@@ -1,0 +1,9 @@
+{"mode": "direct", "packets": 1000, "median_ms": 0.08169299985638645, "p95_ms": 0.24182400011341088, "p99_ms": 1.337884999884409, "cpu_one_core_pct": 0.0, "final_sum_rss_mib": 0}
+{"mode": "one", "packets": 1000, "median_ms": 0.5663434999405581, "p95_ms": 1.931840999986889, "p99_ms": 3.2702259995858185, "cpu_one_core_pct": 5.499785762445348, "final_sum_rss_mib": 9.29296875}
+{"mode": "two_active_standby", "packets": 1000, "median_ms": 0.626214500016431, "p95_ms": 1.8054400002256443, "p99_ms": 3.00490700010414, "cpu_one_core_pct": 6.899752876381141, "final_sum_rss_mib": 18.765625}
+{"mode": "direct", "packets": 1000, "median_ms": 0.08911949976209144, "p95_ms": 0.23332199998549186, "p99_ms": 0.6080070002099092, "cpu_one_core_pct": 0.0, "final_sum_rss_mib": 0}
+{"mode": "one", "packets": 1000, "median_ms": 0.48005849998844496, "p95_ms": 1.813453000067966, "p99_ms": 3.641195999989577, "cpu_one_core_pct": 5.199745874899895, "final_sum_rss_mib": 8.8203125}
+{"mode": "two_active_standby", "packets": 1000, "median_ms": 0.553634499965483, "p95_ms": 1.3271600000734907, "p99_ms": 3.2251699999505945, "cpu_one_core_pct": 5.599525359592718, "final_sum_rss_mib": 18.9140625}
+{"mode": "direct", "packets": 1000, "median_ms": 0.07749200017315161, "p95_ms": 0.21467299984578858, "p99_ms": 0.6474550000348245, "cpu_one_core_pct": 0.0, "final_sum_rss_mib": 0}
+{"mode": "one", "packets": 1000, "median_ms": 0.5437594998056738, "p95_ms": 1.5105659999790078, "p99_ms": 2.8303849999247177, "cpu_one_core_pct": 5.099809604218264, "final_sum_rss_mib": 9.3203125}
+{"mode": "two_active_standby", "packets": 1000, "median_ms": 0.6213209999259561, "p95_ms": 1.484612000240304, "p99_ms": 2.8397890000633197, "cpu_one_core_pct": 6.199599371349342, "final_sum_rss_mib": 19.66796875}

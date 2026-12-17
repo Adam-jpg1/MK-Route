@@ -3,7 +3,8 @@ import os,sys,ctypes as ct,socket,subprocess as sp,threading,time,contextlib,tem
 from pathlib import Path
 here=Path(__file__).resolve().parent
 binary=here/'mk-route.exe'
-helper=here/'MKCapture.exe'
+supervisor="--supervisor" in sys.argv
+helper=Path(r"C:\Program Files\MK Route Capture\MKCapture.exe") if supervisor else here/'MKCapture.exe'
 kernel=ct.WinDLL("kernel32",use_last_error=True)
 kernel.CreateEventW.restype=ct.c_void_p
 name="Local\\MKRoute-"+str(uuid.uuid4())
@@ -60,6 +61,24 @@ with tempfile.TemporaryDirectory() as d,contextlib.ExitStack() as stack:
     engine=launch(binary,"adapter","127.0.0.1:41402",via,helper)
     request(False,False)
     request(True,False)
+    if supervisor:
+        # Exercise the same PowerShell supervisor and protected helper as the UI.
+        script=(here.parent/"src-tauri"/"src"/"watch.ps1").read_text()
+        env=dict(os.environ,MK_GAME=sys.executable,MK_HELPER=str(helper),MK_ADDRESS=ip,MK_PORT="41601",MK_UI_PID=str(os.getpid()))
+        watch=sp.Popen(["powershell.exe","-NoProfile","-NonInteractive","-Command",script],env=env,stdout=sp.PIPE,text=True)
+        stack.callback(watch.wait)
+        stack.callback(watch.kill)
+        watchdog=threading.Timer(25,watch.kill)
+        watchdog.start()
+        try:
+            assert watch.stdout.readline().strip()=="ready"
+            request(False,True)
+            request(True,True)
+            watch.kill();watch.wait();time.sleep(1)
+            request(False,False)
+            print("supervisor activation and parent exit passed")
+        finally:watchdog.cancel()
+        sys.exit(0)
     cap=launch(helper,sys.executable,ip,"41601",str(os.getpid()),name)
     for tcp in (False,True):request(tcp,True)
     if not ipv6:sp.run(["powershell.exe","-NoProfile","-Command", """

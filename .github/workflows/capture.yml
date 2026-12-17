@@ -34,4 +34,7 @@ jobs:
             windows/install.ps1
       - run: ./windows/test.ps1
       - run: ./windows/install.ps1
+        id: install
+      - run: python windows/test.py --supervisor
       - run: ./windows/install.ps1 -Remove
+        if: always() && steps.install.outcome == 'success'
