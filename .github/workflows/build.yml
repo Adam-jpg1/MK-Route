@@ -77,6 +77,15 @@ jobs:
         id: capture_install
       - run: ./install-test.ps1
         timeout-minutes: 4
+      - run: npm audit --audit-level=high
+      - name: Compile a disposable WebView2 automation package after testing the shipping installer
+        run: |
+          npx tauri build --bundles nsis --config "$PWD/windows/automation.json"
+          if ($LASTEXITCODE) { throw 'Automation build failed' }
+          Copy-Item src-tauri/target/release/bundle/nsis/*.exe MKRoute-Setup.exe -Force
+      - run: ./install-test.ps1
+        env:
+          MK_UI_CI: '1'
+        timeout-minutes: 4
       - run: ./windows/install.ps1 -Remove
         if: always() && steps.capture_install.outcome == 'success'
-      - run: npm audit --audit-level=high

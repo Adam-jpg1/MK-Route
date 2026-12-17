@@ -1,0 +1,13 @@
+{
+  "app": {
+    "windows": [
+      {
+        "title": "MK Route",
+        "width": 1020,
+        "height": 750,
+        "minWidth": 800,
+        "additionalBrowserArgs": "--remote-debugging-port=43891"
+      }
+    ]
+  }
+}

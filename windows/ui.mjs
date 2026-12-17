@@ -83,8 +83,6 @@ const shows = (s) =>
   );
 async function open(port) {
   app = launch(exe, [], {
-    WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: "--remote-debugging-port=" + port,
-    WEBVIEW2_USER_DATA_FOLDER: join(home, "web"),
   });
   let attempts = 0;
   const target = await until(async () => {

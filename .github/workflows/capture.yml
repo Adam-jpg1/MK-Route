@@ -2,7 +2,7 @@ name: Controlled Windows capture
 on:
   workflow_dispatch:
   push:
-    paths-ignore: ['**.md']
+    paths-ignore: ['**.md', 'windows/ui.mjs', 'install-test.ps1']
 permissions:
   contents: read
 jobs:
