@@ -1,6 +1,13 @@
 fn main() -> anyhow::Result<()> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     match args.as_slice() {
+        [cmd, peer] if cmd == "health" => {
+            println!(
+                "{}",
+                tokio::runtime::Runtime::new()?.block_on(mk_route::flow::health(peer.parse()?))?
+            );
+            Ok(())
+        }
         [cmd] if cmd == "init" => mk_route::flow::init(),
         [cmd, b, d] if cmd == "forward" => {
             tokio::runtime::Runtime::new()?.block_on(mk_route::flow::server(b.parse()?, d.parse()?))

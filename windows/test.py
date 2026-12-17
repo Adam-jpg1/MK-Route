@@ -9,9 +9,13 @@ kernel.CreateEventW.restype=ct.c_void_p
 name="Local\\MKRoute-"+str(uuid.uuid4())
 stop=ct.c_void_p(kernel.CreateEventW(None,1,0,name))
 assert stop.value and ct.windll.shell32.IsUserAnAdmin()
-ip="127.0.0.1"
+ipv6="--ipv6" in sys.argv
+ip="::1" if ipv6 else "127.0.0.1"
+family=socket.AF_INET6 if ipv6 else socket.AF_INET
+service="[::1]:41601" if ipv6 else "127.0.0.1:41601"
+print("Testing",service,flush=True)
 dest=(ip,41601)
-via=ip+":41603"
+via="127.0.0.1:41603"
 def serve(s,tcp):
     while True:
         if tcp:
@@ -21,9 +25,9 @@ def serve(s,tcp):
                 conn.sendall(str(addr[1]).encode()+b":"+body)
         else:
             data,addr=s.recvfrom(2000)
-            s.sendto(str(addr[1]).encode()+b":"+data,addr)
+            s.sendto(data if len(data)>=1100 else str(addr[1]).encode()+b":"+data,addr)
 def request(tcp,redirect):
-    with socket.socket(socket.AF_INET,socket.SOCK_STREAM if tcp else socket.SOCK_DGRAM) as s:
+    with socket.socket(family,socket.SOCK_STREAM if tcp else socket.SOCK_DGRAM) as s:
         s.settimeout(6)
         s.connect(dest)
         port=s.getsockname()[1]
@@ -35,12 +39,12 @@ def request(tcp,redirect):
         assert body==nonce and (port!=int(received))==redirect
 with tempfile.TemporaryDirectory() as d,contextlib.ExitStack() as stack:
     os.environ.update(MK_CREDENTIALS=d)
-    os.environ["MK_CAPTURE_TARGET"]="127.0.0.1:41601"
+    os.environ["MK_CAPTURE_TARGET"]=service
     for key in ["MK_NEXT","MK_ALTERNATE"]:os.environ.pop(key,None)
     os.environ.pop("MK_AUTO_ECHO",None)
     sp.run([binary,"init"],cwd=d,check=True)
     for tcp in (False,True):
-        s=socket.socket(socket.AF_INET,socket.SOCK_STREAM if tcp else socket.SOCK_DGRAM)
+        s=socket.socket(family,socket.SOCK_STREAM if tcp else socket.SOCK_DGRAM)
         s.bind(dest)
         if tcp:s.listen()
         threading.Thread(target=serve,args=(s,tcp),daemon=True).start()
@@ -51,13 +55,14 @@ with tempfile.TemporaryDirectory() as d,contextlib.ExitStack() as stack:
         time.sleep(1)
         assert p.poll() is None,(args[0],p.poll())
         return p
-    relay=launch(binary,"forward",via,"127.0.0.1:41601")
+    relay=launch(binary,"forward",via,service)
+    sp.run([binary,"health",via],cwd=d,check=True)
     engine=launch(binary,"adapter","127.0.0.1:41402",via,helper)
     request(False,False)
     request(True,False)
     cap=launch(helper,sys.executable,ip,"41601",str(os.getpid()),name)
     for tcp in (False,True):request(tcp,True)
-    sp.run(["powershell.exe","-NoProfile","-Command", """
+    if not ipv6:sp.run(["powershell.exe","-NoProfile","-Command", """
     $u=[Net.Sockets.UdpClient]::new()
     $u.Connect('127.0.0.1',41601)
     $u.Client.ReceiveTimeout=3000
@@ -68,7 +73,7 @@ with tempfile.TemporaryDirectory() as d,contextlib.ExitStack() as stack:
     Write-Output "unselected direct $r"
     """],check=True)
     time.sleep(2)
-    with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as test:
+    with socket.socket(family,socket.SOCK_DGRAM) as test:
         test.settimeout(.6)
         test.sendto(b"x"*1100,dest)
         assert test.recv(2000).endswith(b"x"*1100)
@@ -77,6 +82,7 @@ with tempfile.TemporaryDirectory() as d,contextlib.ExitStack() as stack:
         except TimeoutError:pass
         else:raise AssertionError("MTU limit")
     time.sleep(4)
+    sp.run([binary,"health",via],cwd=d,check=True)
     kernel.SetEvent(stop)
     assert cap.wait(timeout=5)==0
     request(False,False)

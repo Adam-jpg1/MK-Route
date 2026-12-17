@@ -14,6 +14,7 @@ jobs:
       - run: bash smoke.sh
       - run: cargo build --release --locked && python3 pipeline.py && timeout 50 python3 emulate.py
       - run: timeout 45 python3 paths_test.py
+      - run: python3 benchmarks/compare.py && git diff --exit-code benchmarks/simulation.csv
       - run: cargo install cargo-audit --locked && cargo audit && cd src-tauri && cargo audit
   windows:
     runs-on: windows-latest

@@ -1,0 +1,9 @@
+{
+  "target": "192.0.2.1:41001",
+  "pair": ["la","ny"],
+  "nodes": {
+    "la":{"address":"192.0.2.10:41403","ssh":"mk-la","via":"dal"},
+    "dal":{"address":"192.0.2.11:41403","ssh":"mk-dallas"},
+    "ny":{"address":"192.0.2.12:41403","ssh":"mk-new-york","via":"dal"}
+  }
+}

@@ -24,6 +24,31 @@ mod win {
             (ok != 0).then(|| String::from_utf16_lossy(&buf[..n as usize]))
         }
     }
+    pub fn children(parent: &str) -> Vec<String> {
+        let mut paths = Vec::new();
+        unsafe {
+            let h = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+            if h == INVALID_HANDLE_VALUE {
+                return paths;
+            }
+            let mut entry: PROCESSENTRY32W = std::mem::zeroed();
+            entry.dwSize = std::mem::size_of_val(&entry) as u32;
+            let mut ok = Process32FirstW(h, &mut entry);
+            while ok != 0 {
+                if image(entry.th32ParentProcessID).is_some_and(|x| x.eq_ignore_ascii_case(parent))
+                {
+                    if let Some(child) = image(entry.th32ProcessID) {
+                        paths.push(child)
+                    }
+                }
+                ok = Process32NextW(h, &mut entry);
+            }
+            CloseHandle(h);
+        }
+        paths.sort();
+        paths.dedup();
+        paths
+    }
     pub fn apps() -> Vec<String> {
         let mut paths = vec![];
         unsafe {

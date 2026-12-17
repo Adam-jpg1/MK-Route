@@ -236,12 +236,22 @@ pub async fn server(bind: SocketAddr, dest: SocketAddr) -> Result<()> {
                 let mut h = [0; 33];
                 rx.read_exact(&mut h).await?;
                 ensure!(
-                    bool::from(secret.ct_eq(&h[1..])) && h[0] <= 4,
+                    bool::from(secret.ct_eq(&h[1..])) && h[0] <= 5,
                     "authentication or protocol"
                 );
                 Ok::<_, anyhow::Error>((h[0], Link { c, tx, rx }))
             })
             .await??;
+            if kind == 5 {
+                l.tx.write_all(&[1]).await?;
+                let mut info = m.report();
+                info["target"] = dest.to_string().into();
+                info["available"] = (m.active.load(Relaxed) < 24).into();
+                l.tx.write_all(info.to_string().as_bytes()).await?;
+                l.tx.finish()?;
+                let _ = timeout(SETUP, l.tx.stopped()).await;
+                return Ok(());
+            }
             if kind == 4 {
                 let mut label = [0; 64];
                 let d = dest.to_string();
@@ -403,6 +413,15 @@ async fn direct_udp(
         n=u.recv(&mut buf)=>{let n=n?;ensure!(n<=MAX&&crate::owner::check(addr,s.local_addr()?,false,&profile)==Some(pid),"invalid reply or owner");s.send_to(&buf[..n],addr).await?;m.udp.fetch_add(1,Relaxed);m.record(n)}
         }
     }
+}
+pub async fn health(peer: SocketAddr) -> Result<serde_json::Value> {
+    let start = Instant::now();
+    let con = Connector::new(peer)?;
+    let mut link = con.connect(5).await?;
+    let mut info: serde_json::Value =
+        serde_json::from_slice(&timeout(SETUP, link.rx.read_to_end(4096)).await??)?;
+    info["setup_ms"] = (start.elapsed().as_secs_f64() * 1000.).into();
+    Ok(info)
 }
 pub async fn client(
     bind: SocketAddr,

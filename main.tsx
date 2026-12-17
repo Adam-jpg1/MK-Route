@@ -37,6 +37,7 @@ type Live = {
 };
 function Adapter() {
   const [apps, list] = useState<string[]>([]),
+    [children, related] = useState<string[]>([]),
     [games, detected] = useState<string[]>([]),
     [profiles, save] = useState<string[]>(() =>
       JSON.parse(localStorage.getItem("profiles") || "[]"),
@@ -125,6 +126,36 @@ function Adapter() {
         ))}
       </datalist>
       <button onClick={refresh}>Refresh</button>
+      <button
+        disabled={!!live || !path}
+        onClick={() =>
+          invoke<string[]>("children", { parent: path })
+            .then((x) => {
+              related(x);
+              notify(
+                x.length
+                  ? "Select a child explicitly."
+                  : "No accessible child process detected.",
+              );
+            })
+            .catch((e) => notify(String(e)))
+        }
+      >
+        Find children
+      </button>
+      {!live &&
+        children.map((x) => (
+          <button
+            key={x}
+            onClick={() => {
+              choose(x);
+              related([]);
+              notify("");
+            }}
+          >
+            {x}
+          </button>
+        ))}
       <button disabled={!live && !path} onClick={toggle}>
         {live ? "Disable" : "Save & arm"}
       </button>

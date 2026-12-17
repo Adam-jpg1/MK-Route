@@ -54,6 +54,18 @@ fn installed() -> Vec<String> {
     found
 }
 #[tauri::command]
+fn children(parent: String) -> Vec<String> {
+    #[cfg(windows)]
+    {
+        mk_route::owner::children(&parent)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = parent;
+        vec![]
+    }
+}
+#[tauri::command]
 fn applications() -> Vec<String> {
     #[cfg(windows)]
     {
@@ -199,6 +211,7 @@ fn main() {
             export_report,
             history,
             applications,
+            children,
             installed,
             status,
             adapter
