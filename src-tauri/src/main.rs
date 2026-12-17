@@ -21,6 +21,30 @@ struct Worker {
 }
 type Controller = Mutex<Option<Worker>>;
 #[tauri::command]
+fn installed() -> Vec<String> {
+    let mut found = Vec::new();
+    for root in ["ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"] {
+        let Some(root) = std::env::var_os(root) else {
+            continue;
+        };
+        for relative in [
+            r"Epic Games\Fortnite\FortniteGame\Binaries\Win64\FortniteClient-Win64-Shipping.exe",
+            r"Steam\steamapps\common\Counter-Strike Global Offensive\game\bin\win64\cs2.exe",
+            r"Steam\steamapps\common\Apex Legends\r5apex.exe",
+            r"Epic Games\rocketleague\Binaries\Win64\RocketLeague.exe",
+            r"Overwatch\_retail_\Overwatch.exe",
+            r"Steam\steamapps\common\PUBG\TslGame\Binaries\Win64\TslGame.exe",
+            r"Steam\steamapps\common\Grand Theft Auto V\GTA5.exe",
+        ] {
+            let path = std::path::PathBuf::from(&root).join(relative);
+            if path.is_file() {
+                found.push(path.to_string_lossy().into_owned())
+            }
+        }
+    }
+    found
+}
+#[tauri::command]
 fn applications() -> Vec<String> {
     #[cfg(windows)]
     {
@@ -102,6 +126,7 @@ fn main() {
             benchmark,
             history,
             applications,
+            installed,
             status,
             adapter
         ])

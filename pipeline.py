@@ -75,7 +75,22 @@ with tempfile.TemporaryDirectory() as tmp,contextlib.ExitStack() as stack:
     with sock() as s,sock() as other:
         s.sendto(b"malformed",relay)
         probe(s,target,100)
+        if win:
+            # A different executable must not be able to use the selected adapter.
+            second=sp.Popen(["node","-e","""
+            const s=require('dgram').createSocket('udp4');
+            s.on('message',()=>process.exit(1));
+            s.send('unselected',41402,'127.0.0.1');
+            setTimeout(()=>s.close(),700);
+            """])
         probe(s,adapter,300)
+        if win:assert second.wait(timeout=5)==0
+        # Out-of-order sequence numbers and repeated user bytes are legitimate.
+        packets=[b"id"+bytes([i]) for i in reversed(range(32))]*2
+        for i in range(0,len(packets),16):
+            batch=packets[i:i+16]
+            for data in batch:s.sendto(data,adapter)
+            assert sorted(s.recv(2048) for _ in batch)==sorted(x.upper() for x in batch)
         probe(other,adapter,10)
         for x in [b"a"*1100,b"b",b"a",b"a"]:
             s.sendto(x,adapter)
@@ -91,7 +106,11 @@ with tempfile.TemporaryDirectory() as tmp,contextlib.ExitStack() as stack:
         s.sendto(b"fail",adapter)
         missed(s)
         probe(other,target,10)
+    # A fresh local source port must recover without restarting the adapter.
+    server=run("forward",spec(relay),spec(target))
+    with sock() as fresh:probe(fresh,adapter,10)
     stop(client)
+    stop(server)
     server=run("forward",spec(relay),spec(target))
     client=start(app)
     with sock() as s:probe(s,adapter,20)

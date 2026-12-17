@@ -16,16 +16,18 @@ type Live = {
     active: number;
     bytes: number;
     units: number;
+    udp: number;
     errors: number;
     rejected: number;
     measurements: null | {
-      direct: { avg: number | null };
-      relay: { avg: number | null };
+      direct: { avg: number | null; jitter: number | null; loss: number };
+      relay: { avg: number | null; jitter: number | null; loss: number };
     };
   };
 };
 function Adapter() {
   const [apps, list] = useState<string[]>([]),
+    [games, detected] = useState<string[]>([]),
     [profiles, save] = useState<string[]>(() =>
       JSON.parse(localStorage.getItem("profiles") || "[]"),
     ),
@@ -41,6 +43,9 @@ function Adapter() {
       });
   }
   function refresh() {
+    invoke<string[]>("installed")
+      .then(detected)
+      .catch((e) => notify(String(e)));
     invoke<string[]>("applications")
       .then(list)
       .catch((e) => notify(String(e)));
@@ -77,6 +82,14 @@ function Adapter() {
         accepts traffic when that executable launches. Restore its original
         server before disabling to avoid interruption.
       </p>
+      {games.length > 0 && (
+        <details>
+          <summary>Installation hints · compatibility unverified</summary>
+          {games.map((x) => (
+            <p key={x}>{x}</p>
+          ))}
+        </details>
+      )}
       <input
         disabled={!!live}
         list="apps"
@@ -104,14 +117,19 @@ function Adapter() {
         <>
           <b>
             {stats.active} active flows　 {stats.bytes.toLocaleString()} payload
-            bytes　 {stats.units} datagrams / stream chunks　 {stats.errors}{" "}
-            errors　 {stats.rejected} rejected
+            bytes　 {stats.udp} UDP packets · {stats.units - stats.udp} stream
+            chunks　 {stats.errors} errors　 {stats.rejected} rejected
           </b>
           {measure && (
             <p>
-              Destination echo mean · direct{" "}
-              {measure.direct.avg?.toFixed(2) ?? "—"} ms · via relay{" "}
-              {measure.relay.avg?.toFixed(2) ?? "—"} ms
+              {(["direct", "relay"] as const).map((k) => (
+                <span key={k}>
+                  Destination echo via {k} · {measure[k].avg?.toFixed(2) ?? "—"}{" "}
+                  ms mean · {measure[k].jitter?.toFixed(2) ?? "—"} ms jitter ·{" "}
+                  {measure[k].loss.toFixed(1)}% missed
+                  <br />
+                </span>
+              ))}
             </p>
           )}
         </>

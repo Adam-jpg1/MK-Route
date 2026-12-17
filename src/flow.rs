@@ -70,6 +70,7 @@ pub struct Meter {
     pub measurements: Mutex<serde_json::Value>,
     pub bytes: AtomicU64,
     pub units: AtomicU64,
+    pub udp: AtomicU64,
     pub errors: AtomicU64,
     pub active: AtomicU64,
     pub rejected: AtomicU64,
@@ -77,7 +78,7 @@ pub struct Meter {
 }
 impl Meter {
     pub fn report(&self) -> serde_json::Value {
-        serde_json::json!({"route":*self.route.lock().unwrap(),"measurements":*self.measurements.lock().unwrap(),"bytes":self.bytes.load(Relaxed),"units":self.units.load(Relaxed),"errors":self.errors.load(Relaxed),"active":self.active.load(Relaxed),"rejected":self.rejected.load(Relaxed)})
+        serde_json::json!({"route":*self.route.lock().unwrap(),"measurements":*self.measurements.lock().unwrap(),"bytes":self.bytes.load(Relaxed),"units":self.units.load(Relaxed),"udp":self.udp.load(Relaxed),"errors":self.errors.load(Relaxed),"active":self.active.load(Relaxed),"rejected":self.rejected.load(Relaxed)})
     }
     fn charge(&self, n: usize) -> Result<()> {
         let mut g = self.window.lock().unwrap();
@@ -163,12 +164,12 @@ async fn datagrams(
         _=tokio::time::sleep(IDLE)=>return Ok(()),
         data=async{if let Some((_,rx,_,_))=&mut local{Ok(rx.recv().await)}else{let n=s.recv(&mut buf).await?; Ok::<_,std::io::Error>(Some(buf[..n].to_vec()))}}=>{
         let Some(data)=data? else{return Ok(())};let n=data.len();ensure!(n<=MAX,"oversized datagram");m.charge(n)?;
-        l.c.send_datagram_wait(data.into()).await?;m.record(n)
+        timeout(SETUP,l.c.send_datagram_wait(data.into())).await??;m.udp.fetch_add(1,Relaxed);m.record(n)
         },
         result=l.c.read_datagram()=>{
         let data=match result{Ok(d)=>d,Err(quinn::ConnectionError::ApplicationClosed(_))=>return Ok(()),Err(e)=>return Err(e.into())};
         let n=data.len();ensure!(n<=MAX,"oversized datagram");m.charge(n)?;
-        if let Some((peer,_,path,pid))=&local{ensure!(crate::owner::check(*peer,s.local_addr()?,false,path)==Some(*pid),"owner changed");s.send_to(&data,*peer).await?;}else{s.send(&data).await?;}m.record(n)
+        if let Some((peer,_,path,pid))=&local{ensure!(crate::owner::check(*peer,s.local_addr()?,false,path)==Some(*pid),"owner changed");s.send_to(&data,*peer).await?;}else{s.send(&data).await?;}m.udp.fetch_add(1,Relaxed);m.record(n)
         }
         }
     }
@@ -199,6 +200,7 @@ pub async fn server(bind: SocketAddr, dest: SocketAddr) -> Result<()> {
     let ep = Endpoint::server(cfg, bind)?;
     let slots = Arc::new(Semaphore::new(32));
     let meter = M::default();
+    let mut admissions = (Instant::now(), 0);
     let mut health = tokio::time::interval(Duration::from_secs(10));
     loop {
         let incoming = tokio::select! {_=health.tick()=>{eprintln!("{}",meter.report());continue},x=ep.accept()=>x};
@@ -207,7 +209,17 @@ pub async fn server(bind: SocketAddr, dest: SocketAddr) -> Result<()> {
             let _ = i.retry();
             continue;
         }
+        if admissions.0.elapsed() >= Duration::from_secs(1) {
+            admissions = (Instant::now(), 0);
+        }
+        admissions.1 += 1;
+        if admissions.1 > 64 {
+            meter.rejected.fetch_add(1, Relaxed);
+            i.refuse();
+            continue;
+        }
         let Ok(permit) = slots.clone().try_acquire_owned() else {
+            meter.rejected.fetch_add(1, Relaxed);
             i.refuse();
             continue;
         };
@@ -357,8 +369,8 @@ async fn direct_udp(
     loop {
         tokio::select! {
         _=tokio::time::sleep(IDLE)=>return Ok(()),
-        v=rx.recv()=>{let Some(v)=v else{return Ok(())};u.send(&v).await?;m.record(v.len())},
-        n=u.recv(&mut buf)=>{let n=n?;ensure!(n<=MAX&&crate::owner::check(addr,s.local_addr()?,false,&profile)==Some(pid),"invalid reply or owner");s.send_to(&buf[..n],addr).await?;m.record(n)}
+        v=rx.recv()=>{let Some(v)=v else{return Ok(())};u.send(&v).await?;m.udp.fetch_add(1,Relaxed);m.record(v.len())},
+        n=u.recv(&mut buf)=>{let n=n?;ensure!(n<=MAX&&crate::owner::check(addr,s.local_addr()?,false,&profile)==Some(pid),"invalid reply or owner");s.send_to(&buf[..n],addr).await?;m.udp.fetch_add(1,Relaxed);m.record(n)}
         }
     }
 }
@@ -372,6 +384,12 @@ pub async fn client(
     ensure!(
         bind.ip() == std::net::Ipv4Addr::LOCALHOST && bind.port() > 0,
         "use IPv4 loopback"
+    );
+    ensure!(peer.port() != 0 && peer != bind, "invalid relay address");
+    #[cfg(not(windows))]
+    ensure!(
+        peer.ip().is_loopback(),
+        "non-Windows adapter is loopback-test only"
     );
     let con = Connector::new(peer)?;
     let tcp = TcpListener::bind(bind).await?;
@@ -415,7 +433,7 @@ pub async fn client(
                event=tcp.accept()=>{
                let (s,addr)=event?;
                if crate::owner::check(addr,bind,true,&path).is_none(){m.rejected.fetch_add(1,Relaxed);continue}
-               let Ok(permit)=slots.clone().try_acquire_owned() else{continue};
+               let Ok(permit)=slots.clone().try_acquire_owned() else{m.rejected.fetch_add(1,Relaxed);continue};
                spawn(m.clone(),async move{let _p=permit;if let Some(dest)=direct{
         let mut s=s;let mut remote=timeout(SETUP,TcpStream::connect(dest)).await??;
         let _a=Active::new(&m);let (a,b)=tokio::io::copy_bidirectional(&mut s,&mut remote).await?;
@@ -429,7 +447,7 @@ pub async fn client(
                flows.retain(|_,v|!v.is_closed());
                let id=(addr,pid);
                if !flows.contains_key(&id){
-               let Ok(permit)=slots.clone().try_acquire_owned() else{continue};
+               let Ok(permit)=slots.clone().try_acquire_owned() else{m.rejected.fetch_add(1,Relaxed);continue};
                let (tx,rx)=mpsc::channel(64);flows.insert(id,tx);
                let s=udp.clone();let profile=path.clone();
                let stats=m.clone();
@@ -454,4 +472,15 @@ fn restricted() {
     ] {
         assert!(!public(ip.parse().unwrap()))
     }
+}
+
+#[test]
+fn bounded_accounting() {
+    let m = M::default();
+    let active = Active::new(&m);
+    assert_eq!(m.active.load(Relaxed), 1);
+    assert!(m.charge(2_000_000).is_ok());
+    assert!(m.charge(1).is_err());
+    drop(active);
+    assert_eq!(m.active.load(Relaxed), 0);
 }
