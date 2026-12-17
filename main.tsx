@@ -11,8 +11,18 @@ type Run = {
 };
 type Live = {
   app: string;
+  capture: boolean;
+  confirmed: boolean;
   stats: {
     route: string;
+    paths: null | {
+      active: number;
+      paths: ({
+        healthy: boolean;
+        score: number | null;
+        quality: { avg: number | null; jitter: number | null; loss: number };
+      } | null)[];
+    };
     active: number;
     bytes: number;
     units: number;
@@ -31,6 +41,7 @@ function Adapter() {
     [profiles, save] = useState<string[]>(() =>
       JSON.parse(localStorage.getItem("profiles") || "[]"),
     ),
+    [capture, transparent] = useState(false),
     [path, choose] = useState(""),
     [live, show] = useState<Live | null>(null),
     [message, notify] = useState("");
@@ -59,7 +70,7 @@ function Adapter() {
   async function toggle() {
     notify("");
     try {
-      await invoke("adapter", { path: live ? "" : path });
+      await invoke("adapter", { path: live ? "" : path, capture });
       if (!live) {
         let updated = [...new Set([path, ...profiles])].slice(0, 32);
         save(updated);
@@ -77,10 +88,19 @@ function Adapter() {
       <h3>
         Application routing　<small>UDP + TCP　 /　 127.0.0.1:41402</small>
       </h3>
+      <label>
+        <input
+          type="checkbox"
+          disabled={!!live}
+          checked={live?.capture ?? capture}
+          onChange={(e) => transparent(e.target.checked)}
+        />{" "}
+        Transparent capture · Windows administrator consent required
+      </label>
       <p>
-        Set the application's server to this local address. Arming a profile
-        accepts traffic when that executable launches. Restore its original
-        server before disabling to avoid interruption.
+        {(live?.capture ?? capture)
+          ? "Experimental · only the provisioned destination and new connections. No game verified. Use only with publisher permission. Disabling may interrupt the session."
+          : "Configure the application to use 127.0.0.1:41402. Restore its original server before disabling."}
       </p>
       {games.length > 0 && (
         <details>
@@ -110,6 +130,9 @@ function Adapter() {
       </button>
       <p>
         {message ||
+          (live?.capture && !live.confirmed
+            ? "Waiting for relay verification and Windows helper…"
+            : null) ||
           stats?.route ||
           (live ? "Starting…" : "Disabled • no local forwarding")}
       </p>
@@ -120,6 +143,30 @@ function Adapter() {
             bytes　 {stats.udp} UDP packets · {stats.units - stats.udp} stream
             chunks　 {stats.errors} errors　 {stats.rejected} rejected
           </b>
+          <p>
+            <button
+              onClick={() =>
+                invoke<string>("export_report")
+                  .then((p) => notify("Saved " + p))
+                  .catch((e) => notify(String(e)))
+              }
+            >
+              Export diagnostics
+            </button>
+            {live?.capture && live.confirmed
+              ? "Capture armed · " + live.app
+              : ""}
+          </p>
+          {stats.paths?.paths.map((p, i) => (
+            <p key={i}>
+              Path {i + 1}{" "}
+              {stats.paths?.active === i ? "· Active" : "· Standby"} ·{" "}
+              {p?.healthy ? "Available" : "Unavailable / testing"} · egress RTT{" "}
+              {p?.quality.avg?.toFixed(2) ?? "—"} ms · jitter{" "}
+              {p?.quality.jitter?.toFixed(2) ?? "—"} ms · missed{" "}
+              {p?.quality.loss?.toFixed(1) ?? "—"}%
+            </p>
+          ))}
           {measure && (
             <p>
               {(["direct", "relay"] as const).map((k) => (
@@ -171,7 +218,7 @@ function App() {
         <b>
           MK <span>ROUTE</span>
         </b>
-        <small>NETWORK LAB　 /　 0.2</small>
+        <small>NETWORK LAB　 /　 0.3</small>
       </header>
       <section>
         <div className="hole" />

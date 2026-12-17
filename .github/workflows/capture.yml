@@ -28,4 +28,7 @@ jobs:
             windows/test.py
             windows/components.ps1
             windows/test.ps1
-      - run: python windows/test.py
+            windows/install.ps1
+      - run: ./windows/test.ps1
+      - run: ./windows/install.ps1
+      - run: ./windows/install.ps1 -Remove

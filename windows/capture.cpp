@@ -118,13 +118,13 @@ void replies(){
                 packet.len=UINT(n+k);packet.addr=f.addr;
                 if(ipv6){
                     auto h=(WINDIVERT_IPV6HDR*)packet.data.data();
-                    flip(h->SrcAddr,h->DstAddr);h->Length=htons(8+k);
+                    flip(h->SrcAddr,h->DstAddr);h->Length=htons(USHORT(8+k));
                 }else{
                     auto h=(WINDIVERT_IPHDR*)packet.data.data();
                     flip(&h->SrcAddr,&h->DstAddr);h->Length=htons(USHORT(packet.len));
                 }
                 auto u=(WINDIVERT_UDPHDR*)(packet.data.data()+n-8);
-                swap(u->SrcPort,u->DstPort);u->Length=htons(8+k);
+                swap(u->SrcPort,u->DstPort);u->Length=htons(USHORT(8+k));
                 packet.send(true);returned++;
             }
             ++it;
@@ -132,7 +132,7 @@ void replies(){
     }
 }
 void udp(USHORT port,Identity id,Packet& p,void* payload,UINT size){
-    if(size>1100 || p.len-size!=(ipv6?48:28)){rejected++;return;}
+    if(size>1100 || p.len-size!=(ipv6?48u:28u)){rejected++;return;}
     lock_guard<mutex> lock(guard);
     auto it=flows.find(port);
     if(it!=flows.end() && !(it->second.id==id)){closesocket(it->second.sock);flows.erase(it);it=flows.end();}
@@ -243,6 +243,9 @@ int wmain(int argc,wchar_t** argv){
     divert=WinDivertOpen(filter,WINDIVERT_LAYER_NETWORK,0,0);
     if(divert==INVALID_HANDLE_VALUE){fprintf(stderr,"WinDivert open failed %lu\n",GetLastError());return 5;}
     thread(replies).detach();thread(acceptLoop,listener).detach();thread(capture).detach();
+    wstring readyName=wstring(argv[5])+L"-ready";
+    HANDLE ready=OpenEventW(EVENT_MODIFY_STATE,FALSE,readyName.c_str());
+    if(ready){SetEvent(ready);CloseHandle(ready);}
     puts("capture-ready");fflush(stdout);
     HANDLE handles[]={parent,stop};
     while(WaitForMultipleObjects(2,handles,FALSE,1000)==WAIT_TIMEOUT){

@@ -35,6 +35,8 @@ def request(tcp,redirect):
         assert body==nonce and (port!=int(received))==redirect
 with tempfile.TemporaryDirectory() as d,contextlib.ExitStack() as stack:
     os.environ.update(MK_CREDENTIALS=d)
+    os.environ["MK_CAPTURE_TARGET"]="127.0.0.1:41601"
+    for key in ["MK_NEXT","MK_ALTERNATE"]:os.environ.pop(key,None)
     os.environ.pop("MK_AUTO_ECHO",None)
     sp.run([binary,"init"],cwd=d,check=True)
     for tcp in (False,True):
@@ -66,8 +68,22 @@ with tempfile.TemporaryDirectory() as d,contextlib.ExitStack() as stack:
     Write-Output "unselected direct $r"
     """],check=True)
     time.sleep(2)
+    with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as test:
+        test.settimeout(.6)
+        test.sendto(b"x"*1100,dest)
+        assert test.recv(2000).endswith(b"x"*1100)
+        test.sendto(b"x"*1101,dest)
+        try:test.recv(2000)
+        except TimeoutError:pass
+        else:raise AssertionError("MTU limit")
+    time.sleep(4)
     kernel.SetEvent(stop)
     assert cap.wait(timeout=5)==0
     request(False,False)
     request(True,False)
+    kernel.ResetEvent(stop)
+    cap=launch(helper,sys.executable,ip,"41601",str(os.getpid()),name)
+    request(False,True)
+    cap.kill();cap.wait();time.sleep(.5)
+    request(False,False)
     print("transparent test passed")

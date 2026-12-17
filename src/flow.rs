@@ -1,4 +1,5 @@
 //! Explicit loopback adapter. No interface, DNS or default route changes.
+mod paths;
 use anyhow::{ensure, Result};
 use quinn::{rustls, Connection, Endpoint, RecvStream, SendStream};
 use std::{
@@ -66,6 +67,7 @@ fn public(ip: IpAddr) -> bool {
 }
 #[derive(Default)]
 pub struct Meter {
+    pub paths: Mutex<serde_json::Value>,
     pub route: Mutex<String>,
     pub measurements: Mutex<serde_json::Value>,
     pub bytes: AtomicU64,
@@ -78,7 +80,7 @@ pub struct Meter {
 }
 impl Meter {
     pub fn report(&self) -> serde_json::Value {
-        serde_json::json!({"route":*self.route.lock().unwrap(),"measurements":*self.measurements.lock().unwrap(),"bytes":self.bytes.load(Relaxed),"units":self.units.load(Relaxed),"udp":self.udp.load(Relaxed),"errors":self.errors.load(Relaxed),"active":self.active.load(Relaxed),"rejected":self.rejected.load(Relaxed)})
+        serde_json::json!({"paths":*self.paths.lock().unwrap(),"route":*self.route.lock().unwrap(),"measurements":*self.measurements.lock().unwrap(),"bytes":self.bytes.load(Relaxed),"units":self.units.load(Relaxed),"udp":self.udp.load(Relaxed),"errors":self.errors.load(Relaxed),"active":self.active.load(Relaxed),"rejected":self.rejected.load(Relaxed)})
     }
     fn charge(&self, n: usize) -> Result<()> {
         let mut g = self.window.lock().unwrap();
@@ -200,6 +202,7 @@ pub async fn server(bind: SocketAddr, dest: SocketAddr) -> Result<()> {
     let ep = Endpoint::server(cfg, bind)?;
     let slots = Arc::new(Semaphore::new(32));
     let meter = M::default();
+    let registry = paths::Registry::default();
     let mut admissions = (Instant::now(), 0);
     let mut health = tokio::time::interval(Duration::from_secs(10));
     loop {
@@ -223,6 +226,7 @@ pub async fn server(bind: SocketAddr, dest: SocketAddr) -> Result<()> {
             i.refuse();
             continue;
         };
+        let reg = registry.clone();
         let m = meter.clone();
         spawn(m.clone(), async move {
             let _permit = permit;
@@ -232,12 +236,26 @@ pub async fn server(bind: SocketAddr, dest: SocketAddr) -> Result<()> {
                 let mut h = [0; 33];
                 rx.read_exact(&mut h).await?;
                 ensure!(
-                    bool::from(secret.ct_eq(&h[1..])) && h[0] <= 2,
+                    bool::from(secret.ct_eq(&h[1..])) && h[0] <= 4,
                     "authentication or protocol"
                 );
                 Ok::<_, anyhow::Error>((h[0], Link { c, tx, rx }))
             })
             .await??;
+            if kind == 4 {
+                let mut label = [0; 64];
+                let d = dest.to_string();
+                label[..d.len()].copy_from_slice(d.as_bytes());
+                l.tx.write_all(&[1]).await?;
+                l.tx.write_all(&label).await?;
+                l.tx.finish()?;
+                let _ = timeout(SETUP, l.tx.stopped()).await;
+                return Ok(());
+            }
+            if kind == 3 {
+                l.tx.write_all(&[1]).await?;
+                return paths::accept(l, reg, dest, m).await;
+            }
             if kind == 1 {
                 let tcp = timeout(SETUP, TcpStream::connect(dest)).await??;
                 l.tx.write_all(&[1]).await?;
@@ -275,8 +293,18 @@ struct Connector {
 }
 impl Connector {
     fn new(peer: SocketAddr) -> Result<Self> {
+        Self::from_dir(peer, "")
+    }
+    fn from_dir(peer: SocketAddr, dir: &str) -> Result<Self> {
+        let file = |s: &str| {
+            read(&if dir.is_empty() {
+                s.into()
+            } else {
+                format!("{dir}/{s}")
+            })
+        };
         let mut roots = rustls::RootCertStore::empty();
-        roots.add(read("relay.der")?.into())?;
+        roots.add(file("relay.der")?.into())?;
         let mut cfg = quinn::ClientConfig::with_root_certificates(Arc::new(roots))?;
         cfg.transport_config(transport());
         let mut ep = Endpoint::client(any(peer))?;
@@ -284,7 +312,9 @@ impl Connector {
         Ok(Self {
             ep,
             peer,
-            secret: token()?,
+            secret: file("client.key")?
+                .try_into()
+                .map_err(|_| anyhow::anyhow!("invalid key"))?,
         })
     }
     async fn connect(&self, kind: u8) -> Result<Link> {
@@ -392,6 +422,40 @@ pub async fn client(
         "non-Windows adapter is loopback-test only"
     );
     let con = Connector::new(peer)?;
+    let alternate = std::env::var("MK_ALTERNATE")
+        .ok()
+        .map(|a| -> Result<_> {
+            let addr: SocketAddr = a.parse()?;
+            ensure!(
+                addr != peer
+                    && addr != bind
+                    && addr.port() > 0
+                    && (cfg!(windows) || addr.ip().is_loopback()),
+                "bad alternate"
+            );
+            Connector::from_dir(addr, "alternate")
+        })
+        .transpose()?;
+    if let Ok(expected) = std::env::var("MK_CAPTURE_TARGET") {
+        let addr: SocketAddr = expected.parse()?;
+        ensure!(
+            addr != peer && addr != bind && std::env::var_os("MK_AUTO_ECHO").is_none(),
+            "capture conflict"
+        );
+        for conn in std::iter::once(&con).chain(alternate.iter()) {
+            let mut link = conn.connect(4).await?;
+            let mut label = [0; 64];
+            timeout(SETUP, link.rx.read_exact(&mut label)).await??;
+            ensure!(
+                addr != conn.peer
+                    && std::str::from_utf8(&label)?
+                        .trim_end_matches('\0')
+                        .parse::<SocketAddr>()?
+                        == addr,
+                "relay target mismatch"
+            );
+        }
+    }
     let tcp = TcpListener::bind(bind).await?;
     let udp = Arc::new(UdpSocket::bind(bind).await?);
     let mut flows: HashMap<(SocketAddr, u32), mpsc::Sender<Vec<u8>>> = HashMap::new();
@@ -450,8 +514,8 @@ pub async fn client(
                let Ok(permit)=slots.clone().try_acquire_owned() else{m.rejected.fetch_add(1,Relaxed);continue};
                let (tx,rx)=mpsc::channel(64);flows.insert(id,tx);
                let s=udp.clone();let profile=path.clone();
-               let stats=m.clone();
-               spawn(m.clone(),async move{let _p=permit;if let Some(d)=direct{direct_udp(d,s,addr,rx,profile,pid,stats).await}else{datagrams(c.connect(0).await?,s,Some((addr,rx,profile,pid)),stats).await}});
+               let stats=m.clone();let alt=alternate.clone();
+               spawn(m.clone(),async move{let _p=permit;if let Some(d)=direct{direct_udp(d,s,addr,rx,profile,pid,stats).await}else if let Some(a)=alt{paths::run(c,a,s,(addr,rx,profile,pid),stats).await}else{datagrams(c.connect(0).await?,s,Some((addr,rx,profile,pid)),stats).await}});
                }
                if flows[&id].try_send(buf[..n].to_vec()).is_err(){m.errors.fetch_add(1,Relaxed);}
                }

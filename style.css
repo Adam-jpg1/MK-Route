@@ -146,3 +146,7 @@ svg {
 .adapter button:last-of-type {
   background: #1265ed;
 }
+.adapter input[type="checkbox"] {
+  width: auto;
+  accent-color: #228aff;
+}
