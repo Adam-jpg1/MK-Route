@@ -6,5 +6,14 @@ Expand-Archive $zip -DestinationPath $PSScriptRoot -Force
 $pkg=Join-Path $PSScriptRoot 'WinDivert-2.2.2-A'
 $sys=Join-Path $pkg 'x64/WinDivert64.sys'
 if ((Get-AuthenticodeSignature $sys).Status -ne 'Valid') {throw 'Driver signature verification failed'}
-Copy-Item $sys -Destination $PSScriptRoot
-Copy-Item (Join-Path $pkg 'x64/WinDivert.dll') -Destination $PSScriptRoot
+foreach ($name in 'WinDivert64.sys','WinDivert.dll') {
+    $file=Join-Path $pkg "x64/$name"
+    $dest=Join-Path $PSScriptRoot $name
+    if (Test-Path -LiteralPath $dest) {
+        if ((Get-FileHash -LiteralPath $dest).Hash -ne (Get-FileHash -LiteralPath $file).Hash) {
+            throw "Existing $name differs from the pinned release. Use a clean directory."
+        }
+    } else {
+        Copy-Item -LiteralPath $file -Destination $dest
+    }
+}
