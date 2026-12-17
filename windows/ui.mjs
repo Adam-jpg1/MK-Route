@@ -82,17 +82,28 @@ const shows = (s) =>
     s,
   );
 async function open(port) {
-  app = launch(exe, [], {
-  });
+  app = launch(exe, [], {});
   let attempts = 0;
   const target = await until(async () => {
     if (app.exitCode !== null)
       throw Error("Desktop exited before navigation: " + app.exitCode);
     attempts++;
     if (attempts === 40)
-      console.log(execFileSync("powershell.exe", ["-NoProfile","-Command",
-        "Get-CimInstance Win32_Process -Filter \"Name='msedgewebview2.exe'\" | ForEach-Object { @($_.ProcessId,$_.ParentProcessId,($_.CommandLine -match 'remote-debugging-port')) -join ' ' }; Get-Process -Id "+app.pid+" | Format-List MainWindowTitle,Responding; Get-NetTCPConnection -LocalPort "+port+" -ErrorAction SilentlyContinue; exit 0"
-      ], {encoding:"utf8"}));
+      console.log(
+        execFileSync(
+          "powershell.exe",
+          [
+            "-NoProfile",
+            "-Command",
+            "Get-CimInstance Win32_Process -Filter \"Name='msedgewebview2.exe'\" | ForEach-Object { @($_.ProcessId,$_.ParentProcessId,($_.CommandLine -match 'remote-debugging-port')) -join ' ' }; Get-Process -Id " +
+              app.pid +
+              " | Format-List MainWindowTitle,Responding; Get-NetTCPConnection -LocalPort " +
+              port +
+              " -ErrorAction SilentlyContinue; exit 0",
+          ],
+          { encoding: "utf8" },
+        ),
+      );
     try {
       const pages = await (
         await fetch("http://127.0.0.1:" + port + "/json/list")
@@ -176,6 +187,9 @@ try {
   launch(cli, ["relay", env.MK_RELAY, env.MK_TARGET]);
   launch(cli, ["forward", env.MK_FORWARD, "127.0.0.1:41804"]);
   await open(43891);
+  await click("Check relay");
+  await shows("Primary accepting sessions");
+  await shows("Relay destination 127.0.0.1:41804");
   await click("Run benchmark");
   await shows("ms peak");
   assert.equal(
@@ -223,7 +237,7 @@ try {
     "App discovery, children, explicit forwarding, diagnostics and disable passed",
   );
   await evaluate('document.querySelector("input[type=checkbox]").click()');
-  await click("Save & arm");
+  await click("Enable saved capture");
   await shows("Capture armed");
   await shows("Authorized destination 127.0.0.1:41804");
   await exercise(41804, true);
@@ -241,6 +255,12 @@ try {
   assert(
     await evaluate(
       '[...document.querySelectorAll("option")].some(o=>o.value.toLowerCase().endsWith("node.exe")&&o.textContent==="Saved")',
+    ),
+  );
+  await click("Forget");
+  assert(
+    await evaluate(
+      '![...document.querySelectorAll("option")].some(o=>o.textContent==="Saved")',
     ),
   );
   await exercise(41804, false);

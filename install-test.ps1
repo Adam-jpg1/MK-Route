@@ -2,8 +2,9 @@ $ErrorActionPreference='Stop'
 $folder=Join-Path $env:RUNNER_TEMP "mk-install"
 if ($env:MK_UI_CI -eq "1") {$folder+="-ui"}
 if (Test-Path $folder) {throw 'Test folder exists'}
-for ($round=0;$round -lt 2;$round++) {
+for ($round=0;$round -lt 3;$round++) {
 
+    Write-Host "Install and uninstall round $($round+1)"
     $setup=Start-Process .\MKRoute-Setup.exe -ArgumentList "/S /D=$folder" -Wait -PassThru
     if ($setup.ExitCode -ne 0) {throw 'NSIS startup failed'}
     $bin=Join-Path $folder 'mk-route-desktop.exe'

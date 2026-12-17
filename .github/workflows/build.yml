@@ -23,6 +23,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: bash ops/test-container.sh
+      - run: bash ops/package.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MKRoute-relay-source
+          path: dist/MKRoute-relay.tar.gz*
+          if-no-files-found: error
   stability:
     runs-on: ubuntu-latest
     timeout-minutes: 12

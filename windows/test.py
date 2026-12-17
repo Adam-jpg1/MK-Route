@@ -5,6 +5,7 @@ here=Path(__file__).resolve().parent
 binary=here/'mk-route.exe'
 supervisor="--supervisor" in sys.argv
 helper=Path(r"C:\Program Files\MK Route Capture\MKCapture.exe") if supervisor else here/'MKCapture.exe'
+powershell=Path(os.environ["SystemRoot"])/"System32"/"WindowsPowerShell"/"v1.0"/"powershell.exe"
 kernel=ct.WinDLL("kernel32",use_last_error=True)
 kernel.CreateEventW.restype=ct.c_void_p
 name="Local\\MKRoute-"+str(uuid.uuid4())
@@ -22,7 +23,12 @@ def serve(s,tcp):
         if tcp:
             conn,addr=s.accept()
             with conn:
-                body=conn.recv(1024)
+                body=bytearray()
+                conn.settimeout(5)
+                while len(body)<32:
+                    chunk=conn.recv(32-len(body))
+                    if not chunk:break
+                    body.extend(chunk)
                 conn.sendall(str(addr[1]).encode()+b":"+body)
         else:
             data,addr=s.recvfrom(2000)
@@ -62,6 +68,12 @@ with tempfile.TemporaryDirectory() as d,contextlib.ExitStack() as stack:
         time.sleep(1)
         assert p.poll() is None,(args[0],p.poll())
         return p
+    for profile,port,event in [(sys.executable,"41601suffix",name),
+                               (sys.executable,"41601","Local\\Unrelated"),
+                               (str(helper),"41601",name)]:
+        result=sp.run([helper,profile,ip,port,str(os.getpid()),event],cwd=d,timeout=5)
+        assert result.returncode==2,"helper accepted invalid parameters"
+    print("Malformed port, unrelated event and recursive profile rejected",flush=True)
     relay=launch(binary,"forward",via,service)
     def counters():
         value=json.loads(sp.check_output([binary,"health",via],cwd=d))
@@ -75,7 +87,7 @@ with tempfile.TemporaryDirectory() as d,contextlib.ExitStack() as stack:
         # Exercise the same PowerShell supervisor and protected helper as the UI.
         script=(here.parent/"src-tauri"/"src"/"watch.ps1").read_text()
         env=dict(os.environ,MK_GAME=sys.executable,MK_HELPER=str(helper),MK_ADDRESS=ip,MK_PORT="41601",MK_UI_PID=str(os.getpid()))
-        watch=sp.Popen(["powershell.exe","-NoProfile","-NonInteractive","-Command",script],env=env,stdout=sp.PIPE,text=True)
+        watch=sp.Popen([powershell,"-NoProfile","-NonInteractive","-Command",script],env=env,stdout=sp.PIPE,text=True)
         stack.callback(watch.wait)
         stack.callback(watch.kill)
         watchdog=threading.Timer(25,watch.kill)
@@ -88,10 +100,11 @@ with tempfile.TemporaryDirectory() as d,contextlib.ExitStack() as stack:
             request(False,False)
             print("supervisor activation and parent exit passed")
         finally:watchdog.cancel()
+        request(True,False)
         sys.exit(0)
     cap=launch(helper,sys.executable,ip,"41601",str(os.getpid()),name)
     for tcp in (False,True):request(tcp,True)
-    if not ipv6:sp.run(["powershell.exe","-NoProfile","-Command", """
+    if not ipv6:sp.run([powershell,"-NoProfile","-Command", """
     $u=[Net.Sockets.UdpClient]::new()
     $u.Connect('127.0.0.1',41601)
     $u.Client.ReceiveTimeout=3000
@@ -133,7 +146,8 @@ with tempfile.TemporaryDirectory() as d,contextlib.ExitStack() as stack:
     request(False,True)
     cap.kill();cap.wait();time.sleep(.5)
     request(False,False)
-    for cycle in range(3):
+    for cycle in range(5):
+        print("clean activation cycle",cycle+1,flush=True)
         kernel.ResetEvent(stop)
         cap=launch(helper,sys.executable,ip,"41601",str(os.getpid()),name)
         request(False,True)
@@ -142,4 +156,14 @@ with tempfile.TemporaryDirectory() as d,contextlib.ExitStack() as stack:
         assert cap.wait(timeout=5)==0
         request(False,False)
         request(True,False)
+    # After an adapter crash the helper must still shut down and release both protocols.
+    kernel.ResetEvent(stop)
+    cap=launch(helper,sys.executable,ip,"41601",str(os.getpid()),name)
+    request(False,True)
+    engine.kill();engine.wait(timeout=5)
+    kernel.SetEvent(stop)
+    assert cap.wait(timeout=5)==0
+    request(False,False)
+    request(True,False)
+    print("adapter crash followed by disable restored direct traffic")
     print("transparent test passed")

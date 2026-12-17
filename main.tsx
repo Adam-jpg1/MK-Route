@@ -38,7 +38,33 @@ type Live = {
     };
   };
 };
+type RelayCheck = {
+  primary: string;
+  target: string;
+  available: boolean;
+  helper: boolean;
+  setup: number;
+};
+const basename = (s: string) => s.split(/[\\/]/).pop() || s;
+const gameImage =
+  /^(FortniteClient-Win64-Shipping|cs2|r5apex|RocketLeague|Overwatch|TslGame|GTA5|cod|VALORANT-Win64-Shipping)\.exe$/i;
 function Adapter() {
+  const [checking, checkingRelay] = useState(false);
+  const [relay, recordRelay] = useState<RelayCheck | null>(null);
+  const [checked, describeCheck] = useState("");
+  async function checkRelay() {
+    checkingRelay(true);
+    recordRelay(null);
+    describeCheck("");
+    try {
+      recordRelay(await invoke<RelayCheck>("relay_check"));
+      describeCheck("Checked " + new Date().toLocaleTimeString());
+    } catch (e) {
+      describeCheck(String(e));
+    } finally {
+      checkingRelay(false);
+    }
+  }
   const [pending, wait] = useState(false);
   const [apps, list] = useState<string[]>([]),
     [children, related] = useState<string[]>([]),
@@ -69,26 +95,49 @@ function Adapter() {
     invoke<string[]>("installed")
       .then(detected)
       .catch((e) => notify(String(e)));
+    scan();
+  }
+  function scan() {
     invoke<string[]>("applications")
       .then(list)
       .catch((e) => notify(String(e)));
   }
   useEffect(() => {
     refresh();
+    checkRelay();
     poll();
     let id = setInterval(poll, 1000);
     return () => clearInterval(id);
   }, []);
-  async function toggle() {
+  useEffect(() => {
+    if (live) return;
+    const timer = setInterval(() => {
+      if (!document.hidden) scan();
+    }, 15000);
+    return () => clearInterval(timer);
+  }, [!!live]);
+  function selectProfile(x: string) {
+    choose(x);
+    related([]);
+    notify("");
+  }
+  function remember(updated: string[]) {
+    try {
+      localStorage.setItem("profiles", JSON.stringify(updated));
+      save(updated);
+    } catch {
+      notify("Could not update saved profiles on this device.");
+    }
+  }
+  async function toggle(selected = path) {
     if (pending) return;
     wait(true);
     notify("");
     try {
-      await invoke("adapter", { path: live ? "" : path, capture });
+      await invoke("adapter", { path: live ? "" : selected, capture });
       if (!live) {
-        let updated = [...new Set([path, ...profiles])].slice(0, 32);
-        save(updated);
-        localStorage.setItem("profiles", JSON.stringify(updated));
+        choose(selected);
+        remember([...new Set([selected, ...profiles])].slice(0, 32));
       }
       await poll();
     } catch (e) {
@@ -104,10 +153,32 @@ function Adapter() {
       <h3>
         Application routing　<small>UDP + TCP　 /　 127.0.0.1:41402</small>
       </h3>
+      <div className="preflight">
+        <button disabled={checking} onClick={checkRelay}>
+          {checking ? "Checking…" : "Check relay"}
+        </button>
+        <div role="status">
+          {relay && (
+            <>
+              <strong>
+                {relay.available
+                  ? "Primary accepting sessions"
+                  : "Primary at capacity"}
+              </strong>{" "}
+              · {relay.primary} · {relay.setup.toFixed(1)} ms setup
+              <br />
+              Relay destination {relay.target} ·{" "}
+              {relay.helper ? "Helper installed" : "Optional helper missing"}{" "}
+              ·{" "}
+            </>
+          )}
+          {checked}
+        </div>
+      </div>
       <label>
         <input
           type="checkbox"
-          disabled={!!live}
+          disabled={!!live || pending}
           checked={live?.capture ?? capture}
           onChange={(e) => transparent(e.target.checked)}
         />{" "}
@@ -118,22 +189,77 @@ function Adapter() {
           ? "Experimental · only new connections to the approved destination reported by the relay. No game verified. Use only with publisher permission. Disabling may interrupt the session."
           : "Configure the application to use 127.0.0.1:41402. Restore its original server before disabling."}
       </p>
-      {games.length > 0 && (
-        <details>
-          <summary>Installation hints · compatibility unverified</summary>
-          {games.map((x) => (
-            <p key={x}>{x}</p>
+      {!live && profiles.length > 0 && (
+        <div className="saved">
+          {profiles.map((x) => (
+            <div key={x}>
+              <button
+                disabled={pending}
+                onClick={() => selectProfile(x)}
+                title={x}
+              >
+                {basename(x)} ·{" "}
+                {apps.some((y) => y.toLowerCase() === x.toLowerCase())
+                  ? "running"
+                  : "saved"}
+              </button>
+              <code>{x}</code>
+              {capture && (
+                <button
+                  className="activate"
+                  disabled={pending || /valorant/i.test(x)}
+                  onClick={() => {
+                    selectProfile(x);
+                    toggle(x);
+                  }}
+                >
+                  Enable saved capture
+                </button>
+              )}
+              <button
+                disabled={pending}
+                onClick={() => remember(profiles.filter((y) => y !== x))}
+              >
+                Forget
+              </button>
+            </div>
           ))}
-        </details>
+        </div>
       )}
+      {!live &&
+        (games.length > 0 || apps.some((x) => gameImage.test(basename(x)))) && (
+          <details open>
+            <summary>
+              Game hints · unverified · check publisher policy before use
+            </summary>
+            {[
+              ...new Set([
+                ...apps.filter((x) => gameImage.test(basename(x))),
+                ...games,
+              ]),
+            ].map((x) => (
+              <button
+                key={x}
+                title={x}
+                disabled={pending || /valorant/i.test(x)}
+                onClick={() => selectProfile(x)}
+              >
+                {basename(x)} ·{" "}
+                {/valorant/i.test(x)
+                  ? "Policy hold"
+                  : apps.includes(x)
+                    ? "Running"
+                    : "Installed"}
+              </button>
+            ))}
+          </details>
+        )}
       <input
-        disabled={!!live}
+        disabled={!!live || pending}
         list="apps"
         value={live?.app || path}
         onChange={(e) => {
-          choose(e.target.value);
-          related([]);
-          notify("");
+          selectProfile(e.target.value);
         }}
         placeholder="Choose a running app or enter its full .exe path"
       />
@@ -146,7 +272,7 @@ function Adapter() {
       </datalist>
       <button onClick={refresh}>Refresh</button>
       <button
-        disabled={!!live || !path}
+        disabled={!!live || pending || !path}
         onClick={() =>
           invoke<string[]>("children", { parent: path })
             .then((x) => {
@@ -175,7 +301,11 @@ function Adapter() {
             {x}
           </button>
         ))}
-      <button disabled={pending || (!live && !path)} onClick={toggle}>
+      <button
+        disabled={pending || (!live && !path)}
+        className="activate"
+        onClick={() => toggle()}
+      >
         {live ? "Disable" : "Save & arm"}
       </button>
       <p>
@@ -281,6 +411,7 @@ function App() {
         </b>
         <small>NETWORK LAB　 /　 0.4</small>
       </header>
+      <Adapter />
       <section>
         <div className="hole" />
         <div className="planet" />
@@ -302,6 +433,18 @@ function App() {
               : "No reliable relay advantage established. Keep direct."
             : "Configure the same echo endpoint for both paths. These probes are independent of the app adapter.")}
       </p>
+      {r && r.direct.avg != null && r.relay.avg != null && (
+        <p>
+          Selected echo report · {new Date(r.time * 1000).toLocaleString()} ·
+          mean relay RTT{" "}
+          {r.relay.avg === r.direct.avg
+            ? "unchanged"
+            : Math.abs(r.relay.avg - r.direct.avg).toFixed(2) +
+              " ms " +
+              (r.relay.avg < r.direct.avg ? "lower" : "higher")}{" "}
+          than direct. Game latency remains unmeasured.
+        </p>
+      )}
       <table>
         <thead>
           <tr>
@@ -347,7 +490,6 @@ function App() {
           ),
         )}
       </svg>
-      <Adapter />
       <h3>Local history</h3>
       {runs.map((x, n) => (
         <button key={n} onClick={() => select(n)} disabled={n === i}>

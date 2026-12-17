@@ -1,9 +1,10 @@
 $ErrorActionPreference = 'Stop'
 $zip = Join-Path $env:TEMP ("windivert-" + [guid]::NewGuid() + ".zip")
-Invoke-WebRequest -UseBasicParsing 'https://github.com/basil00/WinDivert/releases/download/v2.2.2/WinDivert-2.2.2-A.zip' -OutFile $zip
-if ((Get-FileHash $zip).Hash -ne '63cb41763bb4b20f600b6de04e991a9c2be73279e317d4d82f237b150c5f3f15') {throw "Unexpected archive"}
 $unpack=Join-Path $env:TEMP ("mk-driver-"+[guid]::NewGuid())
-Expand-Archive $zip -DestinationPath $unpack
+try {
+Invoke-WebRequest -UseBasicParsing -TimeoutSec 120 'https://github.com/basil00/WinDivert/releases/download/v2.2.2/WinDivert-2.2.2-A.zip' -OutFile $zip
+if ((Get-FileHash $zip).Hash -ne '63cb41763bb4b20f600b6de04e991a9c2be73279e317d4d82f237b150c5f3f15') {throw "Unexpected archive"}
+Expand-Archive -LiteralPath $zip -DestinationPath $unpack
 $pkg=Join-Path $unpack 'WinDivert-2.2.2-A'
 $sys=Join-Path $pkg 'x64/WinDivert64.sys'
 if ((Get-AuthenticodeSignature $sys).Status -ne 'Valid') {throw 'Driver signature verification failed'}
@@ -19,5 +20,7 @@ foreach ($name in 'WinDivert64.sys','WinDivert.dll') {
         Copy-Item -LiteralPath $file -Destination $dest
     }
 }
-Remove-Item -LiteralPath $unpack -Recurse -Force
-Remove-Item -LiteralPath $zip
+} finally {
+    if (Test-Path -LiteralPath $unpack) {Remove-Item -LiteralPath $unpack -Recurse -Force}
+    if (Test-Path -LiteralPath $zip) {Remove-Item -LiteralPath $zip}
+}

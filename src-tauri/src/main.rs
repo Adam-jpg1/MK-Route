@@ -71,15 +71,49 @@ fn children(parent: String) -> Vec<String> {
     }
 }
 #[tauri::command]
-fn applications() -> Vec<String> {
+async fn applications() -> Result<Vec<String>, String> {
     #[cfg(windows)]
     {
-        mk_route::owner::apps()
+        tauri::async_runtime::spawn_blocking(mk_route::owner::apps)
+            .await
+            .map_err(|_| "Unable to refresh processes".to_string())
     }
     #[cfg(not(windows))]
     {
-        vec![]
+        Ok(vec![])
     }
+}
+// The webview can request only the operator-configured primary relay.
+// Return selected fields, never raw remote JSON or credential locations.
+#[tauri::command]
+async fn relay_check() -> Result<Value, String> {
+    static LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _guard = LOCK.try_lock().map_err(|_| "Relay check in progress")?;
+    let peer = std::env::var("MK_FORWARD")
+        .map_err(|_| "Configure MK_FORWARD and MK_CREDENTIALS before startup.")?
+        .parse::<std::net::SocketAddr>()
+        .map_err(|_| "Invalid MK_FORWARD address.")?;
+    if peer.port() == 0 || peer.ip().is_unspecified() || peer.ip().is_multicast() {
+        return Err("Invalid MK_FORWARD address.".into());
+    }
+    let health = mk_route::flow::health(peer)
+        .await
+        .map_err(|_| "Relay check failed. Check network access and credentials.")?;
+    let target = health["target"]
+        .as_str()
+        .and_then(|s| s.parse::<std::net::SocketAddr>().ok())
+        .ok_or("Unrecognized relay target.")?;
+    let available = health["available"]
+        .as_bool()
+        .ok_or("Missing capacity status.")?;
+    let setup = health["setup_ms"]
+        .as_f64()
+        .ok_or("Missing setup measurement.")?;
+    Ok(json!({
+        "primary":peer.to_string(), "available":available,
+        "target":target.to_string(), "setup":setup,
+        "helper":std::path::Path::new(r"C:\Program Files\MK Route Capture\MKCapture.exe").is_file()
+    }))
 }
 #[tauri::command]
 fn status(state: tauri::State<Controller>) -> Result<Value, String> {
@@ -220,6 +254,7 @@ fn main() {
             export_report,
             history,
             applications,
+            relay_check,
             children,
             installed,
             status,

@@ -91,9 +91,14 @@ impl Meter {
         if w.0.elapsed() >= Duration::from_secs(1) {
             *w = (Instant::now(), 0, 0)
         }
+        // A rejected large write must not consume the remaining budget for
+        // smaller, unrelated flows in this window.
+        if n as u64 > 2_000_000 - w.1 || w.2 >= 5000 {
+            self.rejected.fetch_add(1, Relaxed);
+            anyhow::bail!("capacity limit");
+        }
         w.1 += n as u64;
         w.2 += 1;
-        ensure!(w.1 <= 2_000_000 && w.2 <= 5000, "capacity limit");
         Ok(())
     }
     fn record(&self, n: usize) {
@@ -200,6 +205,38 @@ fn token() -> Result<[u8; 32]> {
         .try_into()
         .map_err(|_| anyhow::anyhow!("invalid client key"))
 }
+// Source limits apply only after QUIC address validation. A lease is held
+// inside the task so failure, cancellation and normal completion all release
+// capacity. No address history survives the last live lease.
+#[derive(Clone, Default)]
+struct SourcePool(Arc<Mutex<HashMap<IpAddr, usize>>>);
+struct SourceLease(SourcePool, IpAddr);
+impl SourcePool {
+    fn acquire(&self, ip: IpAddr, limit: usize) -> Option<SourceLease> {
+        let ip = ip.to_canonical();
+        let mut peers = self.0.lock().unwrap();
+        let count = peers.entry(ip).or_default();
+        if *count >= limit {
+            return None;
+        }
+        *count += 1;
+        Some(SourceLease(self.clone(), ip))
+    }
+}
+impl Drop for SourceLease {
+    fn drop(&mut self) {
+        let Self(pool, ip) = self;
+        let mut peers = pool.0.lock().unwrap();
+        if let Some(n) = peers.get_mut(ip) {
+            *n -= 1;
+            if *n == 0 {
+                peers.remove(ip);
+            }
+        }
+    }
+}
+const DATA_SLOTS: usize = 30;
+
 pub async fn server(bind: SocketAddr, dest: SocketAddr) -> Result<()> {
     ensure!(
         dest.port() > 0
@@ -213,11 +250,17 @@ pub async fn server(bind: SocketAddr, dest: SocketAddr) -> Result<()> {
         rustls::pki_types::PrivatePkcs8KeyDer::from(read("server.key")?).into(),
     )?;
     cfg.transport_config(transport());
-    cfg.migration(false);
+    cfg.migration(false)
+        .max_incoming(64)
+        .incoming_buffer_size(64 * 1024)
+        .incoming_buffer_size_total(2 * 1024 * 1024);
     let ep = Endpoint::server(cfg, bind)?;
     let slots = Arc::new(Semaphore::new(32));
     let meter = M::default();
     let registry = paths::Registry::default();
+    let pending = SourcePool::default();
+    let sources = SourcePool::default();
+    let data_slots = Arc::new(Semaphore::new(DATA_SLOTS));
     let mut admissions = (Instant::now(), 0);
     let mut health = tokio::time::interval(Duration::from_secs(10));
     loop {
@@ -241,6 +284,15 @@ pub async fn server(bind: SocketAddr, dest: SocketAddr) -> Result<()> {
             i.refuse();
             continue;
         };
+        let source = i.remote_address().ip().to_canonical();
+        let Some(handshake) = pending.acquire(source, if source.is_loopback() { 32 } else { 8 })
+        else {
+            meter.rejected.fetch_add(1, Relaxed);
+            i.refuse();
+            continue;
+        };
+        let sources = sources.clone();
+        let data_slots = data_slots.clone();
         let reg = registry.clone();
         let m = meter.clone();
         spawn(m.clone(), async move {
@@ -265,11 +317,15 @@ pub async fn server(bind: SocketAddr, dest: SocketAddr) -> Result<()> {
                 Ok::<_, anyhow::Error>((h[0], Link { c, tx, rx }))
             })
             .await??;
+            drop(handshake);
             if kind == 5 {
                 l.tx.write_all(&[1]).await?;
                 let mut info = m.report();
                 info["target"] = dest.to_string().into();
-                info["available"] = (m.active.load(Relaxed) < 24).into();
+                let used = DATA_SLOTS - data_slots.available_permits();
+                info["available"] = (used < 24 && m.active.load(Relaxed) < 24).into();
+                info["data_slots_used"] = used.into();
+                info["data_slots_limit"] = DATA_SLOTS.into();
                 l.tx.write_all(info.to_string().as_bytes()).await?;
                 l.tx.finish()?;
                 let _ = timeout(SETUP, l.tx.stopped()).await;
@@ -285,6 +341,15 @@ pub async fn server(bind: SocketAddr, dest: SocketAddr) -> Result<()> {
                 let _ = timeout(SETUP, l.tx.stopped()).await;
                 return Ok(());
             }
+            // Leave room for authenticated health and preflight even when
+            // all data slots are occupied. Public NAT peers share a budget.
+            let (Ok(_slot), Some(_source)) = (
+                data_slots.try_acquire_owned(),
+                sources.acquire(source, if source.is_loopback() { DATA_SLOTS } else { 24 }),
+            ) else {
+                m.rejected.fetch_add(1, Relaxed);
+                anyhow::bail!("relay flow limit")
+            };
             if kind == 3 {
                 l.tx.write_all(&[1]).await?;
                 return paths::accept(l, reg, dest, m).await;
@@ -671,4 +736,28 @@ fn bounded_accounting() {
     assert!(m.charge(1).is_err());
     drop(active);
     assert_eq!(m.active.load(Relaxed), 0);
+}
+
+#[test]
+fn source_limits_release_and_isolate() {
+    let pool = SourcePool::default();
+    let a = "192.0.2.1".parse().unwrap();
+    let b = "192.0.2.2".parse().unwrap();
+    let first = pool.acquire(a, 1).unwrap();
+    assert!(pool
+        .acquire("::ffff:192.0.2.1".parse().unwrap(), 1)
+        .is_none());
+    assert!(pool.acquire(b, 1).is_some());
+    drop(first);
+    assert!(pool.acquire(a, 1).is_some());
+    assert!(pool.0.lock().unwrap().is_empty());
+}
+
+#[test]
+fn rejection_preserves_headroom() {
+    let meter = Meter::default();
+    meter.charge(1_999_900).unwrap();
+    assert!(meter.charge(101).is_err());
+    meter.charge(100).unwrap();
+    assert_eq!(meter.rejected.load(Relaxed), 1);
 }

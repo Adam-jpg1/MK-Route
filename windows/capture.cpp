@@ -16,6 +16,7 @@
 #include <vector>
 #include <algorithm>
 #include <cstdio>
+#include <cwctype>
 #pragma comment(lib,"ws2_32")
 #pragma comment(lib,"iphlpapi")
 #pragma comment(lib,"WinDivert")
@@ -232,20 +233,48 @@ void capture(){
     }
     ExitProcess(7);
 }
+// Even a direct launch cannot turn this elevated process into a signaler
+// for arbitrary named kernel objects or silently accept a malformed port.
+bool validSignal(const wstring& value) {
+    const wstring prefix=L"Local\\MKRoute-";
+    if(value.size()!=prefix.size()+36 || value.compare(0,prefix.size(),prefix))return false;
+    for(size_t i=0;i<36;++i){
+        auto c=value[prefix.size()+i];
+        if(i==8||i==13||i==18||i==23){if(c!=L'-')return false;}
+        else if(!iswxdigit(c))return false;
+    }
+    return true;
+}
+bool decimal(const wchar_t* value,size_t limit){
+    size_t n=0;
+    while(*value){
+        if(++n>limit||*value<L'0'||*value>L'9')return false;
+        ++value;
+    }
+    return n>0;
+}
 int wmain(int argc,wchar_t** argv){
-    if(argc!=6)return 2;
+    if(argc!=6 || !decimal(argv[3],5) || !decimal(argv[4],10) || !validSignal(argv[5]))return 2;
+    const auto parentId=_wcstoui64(argv[4],nullptr,10);
+    if(!parentId || parentId>MAXDWORD)return 2;
     WSADATA w;if(WSAStartup(MAKEWORD(2,2),&w))return 2;
     selected=argv[1];ipv6=wcschr(argv[2],L':')!=nullptr;
     addressLength=ipv6?16:4;
     dest.si_family=ipv6?AF_INET6:AF_INET;
+    wstring lower=selected;
+    transform(lower.begin(),lower.end(),lower.begin(),[](wchar_t c){return wchar_t(towlower(c));});
+    auto filename=lower.substr(lower.find_last_of(L"\\/")+1);
+    if(lower.size()<7 || lower[1]!=L':' || lower[2]!=L'\\' || lower.find(L':',2)!=wstring::npos
+        || lower.compare(lower.size()-4,4,L".exe") || lower.find(L"valorant")!=wstring::npos
+        || filename==L"mk-route.exe" || filename==L"mkroute.exe" || filename==L"mk-route-desktop.exe" || filename==L"mkcapture.exe")return 2;
     int port=_wtoi(argv[3]);
     if(selected.empty() || selected.find_first_of(L"\n\r\"")!=wstring::npos)return 2;
     if(port<=0||port>65535||port==41402||InetPtonW(dest.si_family,argv[2],ip(dest))!=1)return 2;
     service=dest.Ipv4.sin_port=htons(USHORT(port));
     adapter.sin_family=AF_INET;adapter.sin_addr.s_addr=htonl(INADDR_LOOPBACK);adapter.sin_port=htons(41402);
-    HANDLE parent=OpenProcess(SYNCHRONIZE,FALSE,_wtoi(argv[4]));
+    HANDLE parent=OpenProcess(SYNCHRONIZE,FALSE,static_cast<DWORD>(parentId));
     HANDLE stop=OpenEventW(SYNCHRONIZE,FALSE,argv[5]);
-    if(!parent||!stop)return 3;
+    if(!parent||!stop||WaitForSingleObject(parent,0)!=WAIT_TIMEOUT||WaitForSingleObject(stop,0)!=WAIT_TIMEOUT)return 3;
     SOCKET route=socket(dest.si_family,SOCK_DGRAM,0);int size=sizeof(localIP);
     if(connect(route,(sockaddr*)&dest,ipv6?sizeof(sockaddr_in6):sizeof(sockaddr_in)) ||
         getsockname(route,(sockaddr*)&localIP,&size))return 4;
@@ -253,6 +282,8 @@ int wmain(int argc,wchar_t** argv){
     loopback=ipv6?IN6_IS_ADDR_LOOPBACK(&dest.Ipv6.sin6_addr):((ntohl(dest.Ipv4.sin_addr.s_addr)>>24)==127);
     if(loopback&&memcmp(ip(localIP),ip(dest),addressLength))return 4;
     SOCKET listener=socket(dest.si_family,SOCK_STREAM,0);
+    BOOL exclusive=TRUE;
+    if(setsockopt(listener,SOL_SOCKET,SO_EXCLUSIVEADDRUSE,(const char*)&exclusive,sizeof(exclusive)))return 4;
     localIP.Ipv4.sin_port=0;
     if(bind(listener,(sockaddr*)&localIP,size)||listen(listener,32)||getsockname(listener,(sockaddr*)&localIP,&size))return 4;
     proxy=localIP.Ipv4.sin_port;

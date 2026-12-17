@@ -41,5 +41,22 @@ if ($Remove) {
 }
 & "$PSScriptRoot/verify.ps1"
 & "$PSScriptRoot/components.ps1"
-New-Item -Type Directory -Path $dir
-foreach ($f in $files) { Copy-Item -LiteralPath (Join-Path $PSScriptRoot $f) -Destination $dir }
+# Keep a partially copied executable out of the known elevation path.
+$staging=$dir+'.stage-'+[guid]::NewGuid()
+New-Item -ItemType Directory -Path $staging | Out-Null
+try {
+  foreach ($f in $files) {
+    $source=Join-Path $PSScriptRoot $f
+    Copy-Item -LiteralPath $source -Destination $staging
+    if ((Get-FileHash -LiteralPath $source).Hash -ne (Get-FileHash -LiteralPath (Join-Path $staging $f)).Hash) {
+      throw "Incomplete helper copy for $f"
+    }
+  }
+  $manifest=Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'checksums.json') | ConvertFrom-Json
+  if ((Get-FileHash -LiteralPath (Join-Path $staging 'MKCapture.exe')).Hash -ne $manifest.'MKCapture.exe') {
+    throw 'Staged helper checksum failed'
+  }
+  [IO.Directory]::Move($staging,$dir)
+} finally {
+  if (Test-Path -LiteralPath $staging) {Remove-Item -LiteralPath $staging -Recurse -Force}
+}

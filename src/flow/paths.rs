@@ -172,6 +172,23 @@ impl Quality {
         self.samples.push_back(x);
         self.ok = x.is_some() || self.samples.iter().rev().take(2).any(Option::is_some);
     }
+    // Bound fast retries to paths with observed low tail latency. A missed
+    // probe must not shrink the estimate during the second confirmation.
+    fn timing(&self) -> (Duration, Duration) {
+        let mut rtts = self.samples.iter().rev().flatten().take(12);
+        let mut peak = 0f64;
+        for _ in 0..3 {
+            let Some(sample) = rtts.next() else {
+                return (Duration::from_millis(120), Duration::from_millis(200));
+            };
+            peak = peak.max(*sample);
+        }
+        peak = rtts.fold(peak, |a, b| a.max(*b));
+        (
+            Duration::from_millis((2. * peak).ceil().clamp(60., 500.) as u64),
+            Duration::from_millis((3. * peak + 10.).ceil().clamp(45., 750.) as u64),
+        )
+    }
     fn score(&self, mode: &str) -> f64 {
         if !self.ok {
             return f64::INFINITY;
@@ -310,9 +327,17 @@ pub(super) async fn run(
             _=tokio::time::sleep(order.wait()),if order.deadline.is_some()=>expired=true,
             _=tokio::time::sleep(wake.saturating_duration_since(Instant::now()))=>{
                 tick+=1;
-                for (quality,link) in q.iter_mut().zip(&links){
+                let mut retry=None;
+                for (index,(quality,link)) in q.iter_mut().zip(&links).enumerate(){
+                    let urgent = index==current && accelerated[index];
+                    let mut timeout=quality.timing().1;
+                    if !urgent {timeout=timeout.max(Duration::from_millis(200));}
+                    if urgent {retry=Some(timeout);}
                     if let Some((_,sent))=quality.pending {
-                        if sent.elapsed()<Duration::from_millis(150){continue}
+                        if let Some(remaining)=timeout.checked_sub(sent.elapsed()){
+                            if urgent {retry=Some(remaining);}
+                            continue
+                        }
                         quality.pending=None;
                         quality.push(None)
                     }
@@ -328,7 +353,7 @@ pub(super) async fn run(
                     changed=Instant::now();
                 }
                 let healthy=q.iter().all(|p|p.ok&&p.samples.len()>10&&p.samples.iter().rev().take(8).all(Option::is_some));
-                wake=Instant::now()+Duration::from_millis(if healthy && !accelerated[current]{1000}else{200});
+                wake=Instant::now()+retry.unwrap_or_else(||Duration::from_millis(if healthy{1000}else{200}));
                 let info=q.iter().map(|p|if p.samples.is_empty(){serde_json::Value::Null}else{
                     serde_json::json!({"score":p.score(&mode),"healthy":p.ok,"load":p.load,"quality":crate::stats(&p.samples.iter().copied().collect::<Vec<_>>())})
                 }).collect::<Vec<_>>();
@@ -337,7 +362,7 @@ pub(super) async fn run(
             v=rx.recv()=>{
                 let Some(v)=v else{return Ok(())};
                 last=Instant::now();
-                if !accelerated[current] && received[current].is_some_and(|at|at.elapsed()>=Duration::from_millis(120)){
+                if !accelerated[current] && received[current].is_some_and(|at|at.elapsed()>=q[current].timing().0){
                     accelerated[current]=true;
                     wake=last;
                 }
@@ -478,4 +503,20 @@ fn reorder_and_drop_duplicates() {
     assert_eq!(r.drain(true), vec![vec![3]]);
     r.insert(&frame(DATA, 0, &[0]));
     assert!(r.drain(false).is_empty());
+}
+
+#[test]
+fn recovery_deadline_respects_measured_rtt() {
+    let mut p = Quality::default();
+    assert_eq!(p.timing().1.as_millis(), 200);
+    for _ in 0..12 {
+        p.push(Some(8.));
+    }
+    assert_eq!(p.timing().1.as_millis(), 45);
+    p.push(Some(130.));
+    p.push(None);
+    assert_eq!(p.timing().1.as_millis(), 400);
+    assert_eq!(p.timing().0.as_millis(), 260);
+    p.push(Some(1000.));
+    assert_eq!(p.timing().1.as_millis(), 750);
 }

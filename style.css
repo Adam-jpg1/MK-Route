@@ -143,10 +143,55 @@ svg {
   border: 1px solid #404450;
   border-radius: 7px;
 }
-.adapter button:last-of-type {
+.adapter button.activate {
   background: #1265ed;
 }
 .adapter input[type="checkbox"] {
   width: auto;
   accent-color: #228aff;
+}
+
+.adapter {
+  margin: 0 0 16px;
+  overflow-wrap: anywhere;
+}
+.adapter details {
+  margin: 12px 0;
+}
+.adapter summary {
+  cursor: pointer;
+}
+.preflight,
+.saved > div {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px;
+  margin: 8px 0 16px;
+  background: #101114;
+  border-radius: 8px;
+  font-size: 13px;
+  color: #bac3d3;
+}
+.preflight strong {
+  color: #6aa9ff;
+}
+.preflight button,
+.saved button {
+  flex: none;
+  padding: 10px 12px;
+}
+.saved > div {
+  flex-wrap: wrap;
+}
+.saved code {
+  flex: 1;
+  min-width: 140px;
+}
+.adapter button:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+.adapter input[list] {
+  width: 45%;
 }
