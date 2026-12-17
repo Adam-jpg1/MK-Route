@@ -115,7 +115,7 @@ function Adapter() {
       </label>
       <p>
         {(live?.capture ?? capture)
-          ? "Experimental · only the provisioned destination and new connections. No game verified. Use only with publisher permission. Disabling may interrupt the session."
+          ? "Experimental · only new connections to the approved destination reported by the relay. No game verified. Use only with publisher permission. Disabling may interrupt the session."
           : "Configure the application to use 127.0.0.1:41402. Restore its original server before disabling."}
       </p>
       {games.length > 0 && (

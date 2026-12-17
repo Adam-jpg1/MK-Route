@@ -121,16 +121,14 @@ fn adapter(path: String, capture: bool, state: tauri::State<Controller>) -> Resu
         .map_err(|_| "Invalid MK_FORWARD address")?;
     let meter = Arc::new(Meter::default());
     let m = meter.clone();
-    let target = std::env::var("MK_CAPTURE_TARGET")
-        .ok()
-        .map(|raw| raw.parse::<std::net::SocketAddr>())
-        .transpose()
-        .map_err(|_| "Invalid MK_CAPTURE_TARGET")?;
     let helper = r"C:\Program Files\MK Route Capture\MKCapture.exe";
     if capture {
-        if target.is_none() || !std::path::Path::new(helper).is_file() {
+        if (std::env::var_os("MK_CAPTURE_TARGET").is_none()
+            && std::env::var_os("MK_CAPTURE_ALLOW").is_none())
+            || !std::path::Path::new(helper).is_file()
+        {
             return Err(
-                "Install the optional capture helper and configure MK_CAPTURE_TARGET first".into(),
+                "Install the optional capture helper and configure MK_CAPTURE_ALLOW or MK_CAPTURE_TARGET first".into(),
             );
         }
         if path.contains(['"', '\n', '\r'])
@@ -155,11 +153,10 @@ fn adapter(path: String, capture: bool, state: tauri::State<Controller>) -> Resu
  let engine=mk_route::flow::client("127.0.0.1:41402".parse().unwrap(),peer,app,m,tx);
  tokio::pin!(engine);
  if !capture{return engine.await.map_err(|e|e.to_string())}
- let addr=target.unwrap();
- tokio::select!{
+ let addr=tokio::select!{
  result=&mut engine=>return result.map_err(|e|e.to_string()),
- ready=tokio::task::spawn_blocking(move||rx.recv())=>{ready.map_err(|e|e.to_string())?.map_err(|_|"Relay preflight failed")?;}
- }
+ ready=tokio::task::spawn_blocking(move||rx.recv())=>{ready.map_err(|e|e.to_string())?.map_err(|_|"Relay preflight failed")?.ok_or("Missing authorized endpoint")?}
+ };
  let mut cmd=std::process::Command::new(r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe");
  #[cfg(windows)]{use std::os::windows::process::CommandExt;cmd.creation_flags(0x08000000);}
  cmd.args(["-NoProfile","-NonInteractive","-Command",include_str!("watch.ps1")])

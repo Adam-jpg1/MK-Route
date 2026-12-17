@@ -21,7 +21,7 @@ const env = {
   MK_TARGET: "127.0.0.1:41801",
   MK_RELAY: "127.0.0.1:41802",
   MK_FORWARD: "127.0.0.1:41803",
-  MK_CAPTURE_TARGET: "127.0.0.1:41804",
+  MK_CAPTURE_ALLOW: "127.0.0.1:41805,127.0.0.1:41804",
 };
 const children = [];
 function launch(bin, args, extra = {}) {
@@ -174,7 +174,7 @@ async function choose() {
 try {
   launch(cli, ["echo", env.MK_TARGET]);
   launch(cli, ["relay", env.MK_RELAY, env.MK_TARGET]);
-  launch(cli, ["forward", env.MK_FORWARD, env.MK_CAPTURE_TARGET]);
+  launch(cli, ["forward", env.MK_FORWARD, "127.0.0.1:41804"]);
   await open(43891);
   await click("Run benchmark");
   await shows("ms peak");
@@ -225,6 +225,7 @@ try {
   await evaluate('document.querySelector("input[type=checkbox]").click()');
   await click("Save & arm");
   await shows("Capture armed");
+  await shows("Authorized destination 127.0.0.1:41804");
   await exercise(41804, true);
   await end();
   await exercise(41804, false);

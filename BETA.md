@@ -69,3 +69,16 @@ No transparent direct-vs-game latency claim. For controlled echo servers, use th
 Run the original [validation](VALIDATION.md), plus `python3 paths_test.py` on Linux after a release build and `python3 benchmarks/compare.py`. The three-relay test kills the actual active ingress identified by the client, requires one observed source tuple and checks that killing the second path causes no silent direct fallback. The trace model in [simulation.csv](benchmarks/simulation.csv) runs ten fixed seeds, 240 half-second epochs, ten scenarios and six strategies. Synthetic observations are shared for fairness and exclude handshake delays and real queue behavior. Loss is per epoch, longest gap is consecutive missed time, and extra copies excludes protocol headers. It approximates the scoring policy, not the live asynchronous transport. CPU time and Linux RSS printed by the script reflect simulation overhead only.
 
 Linear trend prediction performed inconsistently and stays experimental. A Kalman model would require justified noise assumptions and held-out traces. Neither is enabled in live selection. No licensed commercial benchmark or real-game validation has occurred.
+
+## Approved destination discovery
+
+For a controlled fleet with more than one possible destination, replace the fixed MK_CAPTURE_TARGET on the **client** with MK_CAPTURE_ALLOW. Example for the private loopback test only, before starting MK Route in the same PowerShell session.
+
+```powershell
+Remove-Item Env:MK_CAPTURE_TARGET -ErrorAction SilentlyContinue
+$env:MK_CAPTURE_ALLOW='127.0.0.1:41601,127.0.0.1:41602'
+```
+
+Use only exact authorized IP and port pairs. Enclose IPv6 addresses in brackets. The desktop verifies the authenticated relay's configured target against up to 32 unique entries before launching capture. Both adaptive paths must agree. Loopback is permitted only for local relays. The chosen endpoint appears in route status and stays pinned through reconnects. To change it, disable and re-arm between sessions. Other destinations stay direct. A list does not authorize the relay to forward to arbitrary addresses. Each relay still serves a single provisioned target. There is no passive discovery of arbitrary game servers.
+
+The adapter now keys UDP ownership by process creation time as well as PID. The adaptive transport expedites probes after 120 ms of return-stream silence with continuing outbound traffic. A quiet server alone cannot trigger a failover. Only failed path checks or a better measured route can change the preferred path.

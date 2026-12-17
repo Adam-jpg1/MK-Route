@@ -46,6 +46,7 @@ def request(tcp,redirect):
 with tempfile.TemporaryDirectory() as d,contextlib.ExitStack() as stack:
     os.environ.update(MK_CREDENTIALS=d)
     os.environ["MK_CAPTURE_TARGET"]=service
+    os.environ.pop("MK_CAPTURE_ALLOW",None)
     for key in ["MK_NEXT","MK_ALTERNATE"]:os.environ.pop(key,None)
     os.environ.pop("MK_AUTO_ECHO",None)
     sp.run([binary,"init"],cwd=d,check=True)

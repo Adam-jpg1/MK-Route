@@ -159,7 +159,12 @@ async fn stream(mut tcp: TcpStream, mut l: Link, m: M) -> Result<()> {
 async fn datagrams(
     l: Link,
     s: Arc<UdpSocket>,
-    mut local: Option<(SocketAddr, mpsc::Receiver<Vec<u8>>, String, u32)>,
+    mut local: Option<(
+        SocketAddr,
+        mpsc::Receiver<Vec<u8>>,
+        String,
+        crate::owner::Identity,
+    )>,
     m: M,
 ) -> Result<()> {
     let _active = Active::new(&m);
@@ -315,6 +320,7 @@ pub async fn server(bind: SocketAddr, dest: SocketAddr) -> Result<()> {
 }
 #[derive(Clone)]
 struct Connector {
+    pinned: Option<SocketAddr>,
     ep: Endpoint,
     peer: SocketAddr,
     secret: [u8; 32],
@@ -339,6 +345,7 @@ impl Connector {
         ep.set_default_client_config(cfg);
         Ok(Self {
             ep,
+            pinned: None,
             peer,
             secret: file("client.key")?
                 .try_into()
@@ -349,16 +356,9 @@ impl Connector {
         timeout(SETUP, async {
             let c = self.ep.connect(self.peer, "route.invalid")?.await?;
             let (mut tx, mut rx) = c.open_bi().await?;
-            if let (0 | 1, Ok(expected)) = (kind, std::env::var("MK_CAPTURE_TARGET")) {
-                tx.write_all(
-                    &[
-                        &[kind + 6][..],
-                        &self.secret,
-                        &target_label(expected.parse()?),
-                    ]
-                    .concat(),
-                )
-                .await?;
+            if let (0 | 1, Some(expected)) = (kind, self.pinned) {
+                tx.write_all(&[&[kind + 6][..], &self.secret, &target_label(expected)].concat())
+                    .await?;
             } else {
                 tx.write_all(&[&[kind][..], &self.secret].concat()).await?;
             }
@@ -429,7 +429,7 @@ async fn direct_udp(
     addr: SocketAddr,
     mut rx: mpsc::Receiver<Vec<u8>>,
     profile: String,
-    pid: u32,
+    pid: crate::owner::Identity,
     m: M,
 ) -> Result<()> {
     let u = UdpSocket::bind(any(dest)).await?;
@@ -453,12 +453,44 @@ pub async fn health(peer: SocketAddr) -> Result<serde_json::Value> {
     info["setup_ms"] = (start.elapsed().as_secs_f64() * 1000.).into();
     Ok(info)
 }
+fn approved(raw: &str) -> Result<Vec<SocketAddr>> {
+    ensure!(raw.len() <= 2048, "destination list too long");
+    let mut endpoints = Vec::new();
+    for item in raw.split(',') {
+        let addr: SocketAddr = item.trim().parse()?;
+        ensure!(
+            endpoints.len() < 32
+                && !endpoints.contains(&addr)
+                && !matches!(addr.port(), 0 | 41402)
+                && (public(addr.ip()) || addr.ip().is_loopback()),
+            "invalid capture destination"
+        );
+        endpoints.push(addr);
+    }
+    Ok(endpoints)
+}
+
+#[test]
+fn strict_capture_policy() {
+    assert_eq!(approved("127.0.0.1:4000,[::1]:4000").unwrap().len(), 2);
+    for raw in [
+        "",
+        "10.0.0.1:123",
+        "169.254.169.254:80",
+        "[::1]:41402",
+        "*:*",
+        "127.0.0.1:1,127.0.0.1:1",
+    ] {
+        assert!(approved(raw).is_err(), "{raw}");
+    }
+}
+
 pub async fn client(
     bind: SocketAddr,
     peer: SocketAddr,
     path: String,
     meter: M,
-    ready: std::sync::mpsc::Sender<()>,
+    ready: std::sync::mpsc::Sender<Option<SocketAddr>>,
 ) -> Result<()> {
     ensure!(
         bind.ip() == std::net::Ipv4Addr::LOCALHOST && bind.port() > 0,
@@ -470,8 +502,8 @@ pub async fn client(
         peer.ip().is_loopback(),
         "non-Windows adapter is loopback-test only"
     );
-    let con = Connector::new(peer)?;
-    let alternate = std::env::var("MK_ALTERNATE")
+    let mut con = Connector::new(peer)?;
+    let mut alternate = std::env::var("MK_ALTERNATE")
         .ok()
         .map(|a| -> Result<_> {
             let addr: SocketAddr = a.parse()?;
@@ -485,24 +517,40 @@ pub async fn client(
             Connector::from_dir(addr, "alternate")
         })
         .transpose()?;
-    if let Ok(expected) = std::env::var("MK_CAPTURE_TARGET") {
-        let addr: SocketAddr = expected.parse()?;
+    let fixed = std::env::var_os("MK_CAPTURE_TARGET");
+    let allow = std::env::var_os("MK_CAPTURE_ALLOW");
+    ensure!(
+        fixed.is_none() || allow.is_none(),
+        "conflicting capture settings"
+    );
+    let single = fixed.is_some();
+    let mut selected = None;
+    if let Some(raw) = fixed.or(allow) {
+        let list = approved(
+            raw.to_str()
+                .ok_or_else(|| anyhow::anyhow!("invalid destination encoding"))?,
+        )?;
         ensure!(
-            addr != peer && addr != bind && std::env::var_os("MK_AUTO_ECHO").is_none(),
+            (!single || list.len() == 1) && std::env::var_os("MK_AUTO_ECHO").is_none(),
             "capture conflict"
         );
-        for conn in std::iter::once(&con).chain(alternate.iter()) {
+        for conn in std::iter::once(&mut con).chain(alternate.iter_mut()) {
             let mut link = conn.connect(4).await?;
             let mut label = [0; 64];
             timeout(SETUP, link.rx.read_exact(&mut label)).await??;
+            let addr: SocketAddr = std::str::from_utf8(&label)?
+                .trim_end_matches('\0')
+                .parse()?;
             ensure!(
-                addr != conn.peer
-                    && std::str::from_utf8(&label)?
-                        .trim_end_matches('\0')
-                        .parse::<SocketAddr>()?
-                        == addr,
+                list.contains(&addr)
+                    && addr != bind
+                    && addr != conn.peer
+                    && (!addr.ip().is_loopback() || conn.peer.ip().is_loopback())
+                    && selected.is_none_or(|previous| previous == addr),
                 "relay target mismatch"
             );
+            selected = Some(addr);
+            conn.pinned = selected;
         }
     }
     let tcp = TcpListener::bind(bind).await?;
@@ -518,7 +566,8 @@ pub async fn client(
             }
         });
     }
-    let mut flows: HashMap<(SocketAddr, u32), mpsc::Sender<Vec<u8>>> = HashMap::new();
+    let mut flows: HashMap<(SocketAddr, crate::owner::Identity), mpsc::Sender<Vec<u8>>> =
+        HashMap::new();
     let slots = Arc::new(Semaphore::new(32));
     let mut buf = [0; MAX + 1];
     ensure!(
@@ -557,7 +606,14 @@ pub async fn client(
             format!("Manual relay {peer} • no improvement assumed")
         }
     };
-    ready.send(())?;
+    if let Some(endpoint) = selected {
+        meter
+            .route
+            .lock()
+            .unwrap()
+            .push_str(&format!(" • Authorized destination {endpoint}"));
+    }
+    ready.send(selected)?;
     loop {
         let m = meter.clone();
         let c = con.clone();

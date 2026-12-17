@@ -1,7 +1,9 @@
 use std::net::SocketAddr;
+/// PID and creation time on the same process handle. PID alone can be recycled.
+pub type Identity = (u32, u64);
 #[cfg(not(windows))]
-pub fn check(_: SocketAddr, _: SocketAddr, _: bool, path: &str) -> Option<u32> {
-    (path == "local-test-only").then_some(0)
+pub fn check(_: SocketAddr, _: SocketAddr, _: bool, path: &str) -> Option<Identity> {
+    (path == "local-test-only").then_some((0, 0))
 }
 #[cfg(windows)]
 mod win {
@@ -11,7 +13,7 @@ mod win {
         NetworkManagement::IpHelper::*,
         System::{Diagnostics::ToolHelp::*, Threading::*},
     };
-    fn image(pid: u32) -> Option<String> {
+    fn image(pid: u32) -> Option<(String, u64)> {
         unsafe {
             let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
             if h.is_null() {
@@ -20,8 +22,16 @@ mod win {
             let mut buf = [0u16; 32768];
             let mut n = buf.len() as u32;
             let ok = QueryFullProcessImageNameW(h, 0, buf.as_mut_ptr(), &mut n);
+            let mut times = [std::mem::zeroed::<FILETIME>(); 4];
+            let [created, exit, kernel, user] = &mut times;
+            let valid = GetProcessTimes(h, created, exit, kernel, user);
             CloseHandle(h);
-            (ok != 0).then(|| String::from_utf16_lossy(&buf[..n as usize]))
+            (ok != 0 && valid != 0).then(|| {
+                (
+                    String::from_utf16_lossy(&buf[..n as usize]),
+                    ((created.dwHighDateTime as u64) << 32) | created.dwLowDateTime as u64,
+                )
+            })
         }
     }
     pub fn children(parent: &str) -> Vec<String> {
@@ -35,10 +45,13 @@ mod win {
             entry.dwSize = std::mem::size_of_val(&entry) as u32;
             let mut ok = Process32FirstW(h, &mut entry);
             while ok != 0 {
-                if image(entry.th32ParentProcessID).is_some_and(|x| x.eq_ignore_ascii_case(parent))
-                {
-                    if let Some(child) = image(entry.th32ProcessID) {
-                        paths.push(child)
+                if let Some((name, born)) = image(entry.th32ParentProcessID) {
+                    if name.eq_ignore_ascii_case(parent) {
+                        if let Some((child, created)) = image(entry.th32ProcessID) {
+                            if born <= created {
+                                paths.push(child)
+                            }
+                        }
                     }
                 }
                 ok = Process32NextW(h, &mut entry);
@@ -60,7 +73,7 @@ mod win {
             entry.dwSize = std::mem::size_of_val(&entry) as u32;
             let mut ok = Process32FirstW(h, &mut entry);
             while ok != 0 {
-                if let Some(p) = image(entry.th32ProcessID) {
+                if let Some((p, _)) = image(entry.th32ProcessID) {
                     paths.push(p)
                 }
                 ok = Process32NextW(h, &mut entry)
@@ -71,7 +84,7 @@ mod win {
         paths.dedup();
         paths
     }
-    pub fn check(addr: SocketAddr, bind: SocketAddr, tcp: bool, path: &str) -> Option<u32> {
+    pub fn check(addr: SocketAddr, bind: SocketAddr, tcp: bool, path: &str) -> Option<Identity> {
         // IP Helper IPv4 OWNER_PID tables contain a DWORD count followed by DWORD fields.
         let (get, class, width, offset) = if tcp {
             (
@@ -113,7 +126,9 @@ mod win {
                 })
                 .map(|r| r[width - 1]);
             let pid = ids.next()?;
-            return (ids.next().is_none() && image(pid)?.eq_ignore_ascii_case(path)).then_some(pid);
+            let (name, created) = image(pid)?;
+            return (ids.next().is_none() && name.eq_ignore_ascii_case(path))
+                .then_some((pid, created));
         }
         None
     }

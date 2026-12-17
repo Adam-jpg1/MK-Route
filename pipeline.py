@@ -39,6 +39,8 @@ with tempfile.TemporaryDirectory() as tmp,contextlib.ExitStack() as stack:
     stack.callback(os.chdir,os.getcwd())
     os.chdir(tmp)
     os.environ["MK_CREDENTIALS"]=tmp
+    os.environ.pop("MK_CAPTURE_TARGET",None)
+    os.environ.pop("MK_CAPTURE_ALLOW",None)
     sp.run([binary,"init"],check=True)
     def run(*args):
         p=sp.Popen([binary,*args])
@@ -71,7 +73,10 @@ with tempfile.TemporaryDirectory() as tmp,contextlib.ExitStack() as stack:
         missed(s)
     stop(bad)
     key.write_bytes(secret)
-    os.environ["MK_CAPTURE_TARGET"]=spec(target)
+    os.environ["MK_CAPTURE_ALLOW"]=spec((host,41405))
+    blocked=sp.run([binary,"adapter",spec(adapter),spec(relay),app],timeout=8,capture_output=True)
+    assert blocked.returncode and b"relay target mismatch" in blocked.stderr,blocked
+    os.environ["MK_CAPTURE_ALLOW"]+=","+spec(target)
     client=start(app)
     with sock() as s,sock() as other:
         s.sendto(b"malformed",relay)
@@ -123,6 +128,8 @@ with tempfile.TemporaryDirectory() as tmp,contextlib.ExitStack() as stack:
     stop(client)
     stop(server)
     server=run("forward",spec(relay),spec(target))
+    del os.environ["MK_CAPTURE_ALLOW"]
+    os.environ["MK_CAPTURE_TARGET"]=spec(target)
     client=start(app)
     with sock() as s:probe(s,adapter,20)
     print("pipeline passed")

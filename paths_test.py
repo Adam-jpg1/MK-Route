@@ -40,7 +40,7 @@ with tempfile.TemporaryDirectory() as root,contextlib.ExitStack() as stack:
     for port,keys in [(42502,a),(42503,b),(42501,edge)]:
         subprocess.run([binary,"health",address(port)],env={**os.environ,"MK_CREDENTIALS":str(keys)},check=True)
     trace=stack.enter_context(open(Path(root)/"trace","w"))
-    client=start(a,["adapter",address(42504),address(42502),"local-test-only"],log=trace,MK_ALTERNATE=address(42503))
+    client=start(a,["adapter",address(42504),address(42502),"local-test-only"],log=trace,MK_CAPTURE_ALLOW=address(42509)+","+address(42500),MK_ALTERNATE=address(42503))
     time.sleep(.5)
     s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM)
     s.settimeout(.2)

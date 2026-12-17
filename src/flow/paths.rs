@@ -209,12 +209,12 @@ async fn follow(
     l.tx.write_all(&id).await?;
     let mut proof = [0; 80];
     timeout(SETUP, l.rx.read_exact(&mut proof)).await??;
-    if let Ok(expected) = std::env::var("MK_CAPTURE_TARGET") {
+    if let Some(expected) = con.pinned {
         ensure!(
             std::str::from_utf8(&proof[16..])?
                 .trim_end_matches('\0')
                 .parse::<SocketAddr>()?
-                == expected.parse()?,
+                == expected,
             "unexpected destination"
         );
     }
@@ -254,7 +254,12 @@ pub(super) async fn run(
     c: Connector,
     alt: Connector,
     s: Arc<UdpSocket>,
-    local: (SocketAddr, mpsc::Receiver<Vec<u8>>, String, u32),
+    local: (
+        SocketAddr,
+        mpsc::Receiver<Vec<u8>>,
+        String,
+        crate::owner::Identity,
+    ),
     m: M,
 ) -> Result<()> {
     let (addr, mut rx, path, pid) = local;
@@ -295,6 +300,9 @@ pub(super) async fn run(
     let mut proof = None;
     let mut logged = None;
     let mut joined = [false; 2];
+    // Probe sooner only when an established return stream falls silent.
+    let mut received = [None::<Instant>; 2];
+    let mut accelerated = [false; 2];
     loop {
         let mut expired = false;
         tokio::select! {
@@ -303,7 +311,11 @@ pub(super) async fn run(
             _=tokio::time::sleep(wake.saturating_duration_since(Instant::now()))=>{
                 tick+=1;
                 for (quality,link) in q.iter_mut().zip(&links){
-                    if quality.pending.take().is_some(){quality.push(None)}
+                    if let Some((_,sent))=quality.pending {
+                        if sent.elapsed()<Duration::from_millis(150){continue}
+                        quality.pending=None;
+                        quality.push(None)
+                    }
                     if quality.samples.len()>=4 && quality.samples.iter().rev().take(4).all(Option::is_none){if let Some(link)=link{link.close(1u32.into(),b"unresponsive path");} continue}
                     if let Some(c)=link{
                         if c.send_datagram(frame(PING,tick,&[]).into()).is_ok(){
@@ -316,7 +328,7 @@ pub(super) async fn run(
                     changed=Instant::now();
                 }
                 let healthy=q.iter().all(|p|p.ok&&p.samples.len()>10&&p.samples.iter().rev().take(8).all(Option::is_some));
-                wake=Instant::now()+Duration::from_millis(if healthy{1000}else{250});
+                wake=Instant::now()+Duration::from_millis(if healthy && !accelerated[current]{1000}else{200});
                 let info=q.iter().map(|p|if p.samples.is_empty(){serde_json::Value::Null}else{
                     serde_json::json!({"score":p.score(&mode),"healthy":p.ok,"load":p.load,"quality":crate::stats(&p.samples.iter().copied().collect::<Vec<_>>())})
                 }).collect::<Vec<_>>();
@@ -325,6 +337,10 @@ pub(super) async fn run(
             v=rx.recv()=>{
                 let Some(v)=v else{return Ok(())};
                 last=Instant::now();
+                if !accelerated[current] && received[current].is_some_and(|at|at.elapsed()>=Duration::from_millis(120)){
+                    accelerated[current]=true;
+                    wake=last;
+                }
                 if pending.len()==64 {pending.pop_front();m.rejected.fetch_add(1,Relaxed);}
                 pending.push_back((last,v));
             }
@@ -342,6 +358,8 @@ pub(super) async fn run(
                         if joined[i]{m.rejoins.fetch_add(1,Relaxed);}
                         joined[i]=true;
                         q[i]=Quality::default();
+                        received[i]=None;
+                        accelerated[i]=false;
                         links[i]=Some(l);
                         wake=Instant::now();
                     }
@@ -358,9 +376,15 @@ pub(super) async fn run(
                                     q[i].pending=None;
                                     q[i].load=d[9];
                                     q[i].push(Some(t.elapsed().as_secs_f64()*1000.));
+                                    // A healthy pong with no server traffic is not a failure.
+                                    if accelerated[i] {received[i]=None;accelerated[i]=false;}
                                 }
                             }
-                        }else if d[0]==DOWN {order.insert(&d);}
+                        }else if d[0]==DOWN {
+                            received[i]=Some(Instant::now());
+                            accelerated[i]=false;
+                            order.insert(&d);
+                        }
                     }
                     Event::Frame(_)=>{}
                 }
