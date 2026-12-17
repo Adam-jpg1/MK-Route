@@ -19,7 +19,7 @@ The harness uses a numeric destination, random challenge, independent server soc
 
 Use a trusted controlled endpoint, outside competitive play. The UI stays unprivileged. For the optional integration, run `.\install.ps1` from the integration directory as administrator once. It copies the helper and verified dependencies into a new protected directory under Program Files. Run the desktop installer separately or use MKRoute.exe. Keep the CLI in the extraction directory.
 
-For a same-PC exercise, start a UDP echo server using the interpreter from the test folder. In a second normal PowerShell window run the remaining commands from that folder. Substitute the actual desktop path.
+For a same-PC exercise, start a UDP echo server using a separately installed Python interpreter. In a second normal PowerShell window run the remaining commands from that folder. Substitute the actual desktop path.
 
 ```powershell
 python -c "import socket as s; u=s.socket(2,2); u.bind(('127.0.0.1',41601)); exec('while True:\n d,a=u.recvfrom(2000); print(a,flush=True); u.sendto(d.upper(),a)')"
@@ -81,4 +81,4 @@ $env:MK_CAPTURE_ALLOW='127.0.0.1:41601,127.0.0.1:41602'
 
 Use only exact authorized IP and port pairs. Enclose IPv6 addresses in brackets. The desktop verifies the authenticated relay's configured target against up to 32 unique entries before launching capture. Both adaptive paths must agree. Loopback is permitted only for local relays. The chosen endpoint appears in route status and stays pinned through reconnects. To change it, disable and re-arm between sessions. Other destinations stay direct. A list does not authorize the relay to forward to arbitrary addresses. Each relay still serves a single provisioned target. There is no passive discovery of arbitrary game servers.
 
-The adapter now keys UDP ownership by process creation time as well as PID. The adaptive transport expedites probes after 120 ms of return-stream silence with continuing outbound traffic. A quiet server alone cannot trigger a failover. Only failed path checks or a better measured route can change the preferred path.
+The adapter now keys UDP ownership by process creation time as well as PID. The adaptive transport expedites probes after 60–500 ms of return-stream silence depending on recent measured delay with continuing outbound traffic. A quiet server alone cannot trigger a failover. Only failed path checks or a better measured route can change the preferred path.

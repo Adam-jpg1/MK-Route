@@ -1,0 +1,18 @@
+[Unit]
+Description=MK Route private fleet health monitor
+After=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/MKRoute-relay
+ExecStart=/usr/bin/python3 -B ops/fleet.py watch %h/regions.json %h/mk-vault
+Restart=on-failure
+RestartSec=15
+UMask=0077
+NoNewPrivileges=yes
+# Health snapshots belong in the private vault rather than the system journal.
+StandardOutput=null
+StandardError=journal
+
+[Install]
+WantedBy=default.target

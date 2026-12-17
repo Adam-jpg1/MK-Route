@@ -6,6 +6,6 @@ mkdir -p dist
 out=dist/MKRoute-relay.tar.gz
 git archive --format=tar --prefix=MKRoute-relay/ HEAD -- \
   Cargo.toml Cargo.lock Dockerfile .dockerignore ':(glob)src/**/*.rs' \
-  ops/README.md ops/fleet.py ops/monitor.py ops/regions.example.json \
+  ops/README.md ops/mk-route-fleet.service ops/fleet.py ops/monitor.py ops/regions.example.json \
   ops/test-container.sh ops/test_fleet.py | gzip -n > "$out"
 (cd dist && sha256sum MKRoute-relay.tar.gz > MKRoute-relay.tar.gz.sha256)

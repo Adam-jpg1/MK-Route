@@ -38,6 +38,7 @@ jobs:
       - run: python3 benchmarks/cycles.py
       - run: python3 ops/test_fleet.py
       - run: python3 compatibility/test_review.py
+      - run: python3 benchmarks/matrix_test.py
       - run: python3 benchmarks/soak.py
   windows:
     runs-on: windows-latest
@@ -95,3 +96,59 @@ jobs:
         timeout-minutes: 4
       - run: ./windows/install.ps1 -Remove
         if: always() && steps.capture_install.outcome == 'success'
+      - name: Verify the exact capture binaries for the kit after removal
+        run: ./windows/test.ps1
+        timeout-minutes: 5
+      - uses: actions/upload-artifact@v4
+        with:
+          name: verified-capture
+          if-no-files-found: error
+          path: |
+            windows/MKCapture.exe
+            windows/mk-route.exe
+            windows/test.py
+            windows/components.ps1
+            windows/test.ps1
+            windows/install.ps1
+            windows/verify.ps1
+            windows/checksums.json
+            windows/Validate.cmd
+  kit:
+    runs-on: ubuntu-latest
+    needs: [windows, engine, container, stability]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: MKRoute-0.4-dev-x64
+          path: kit
+      - uses: actions/download-artifact@v4
+        with:
+          name: verified-capture
+          path: kit/capture
+      - uses: actions/download-artifact@v4
+        with:
+          name: MKRoute-relay-source
+          path: kit/relay
+      - name: Assemble private kit from stock artifacts only
+        run: |
+          set -eu
+          test -s kit/MKRoute.exe
+          test -s kit/MKRoute-Setup.exe
+          test -s kit/capture/MKCapture.exe
+          cmp kit/target/release/mk-route.exe kit/capture/mk-route.exe
+          (cd kit/relay && sha256sum -c MKRoute-relay.tar.gz.sha256)
+          cp BETA.md GAMES.md RELEASE.md SECURITY-REVIEW.md START-HERE.md kit/
+          mkdir -p kit/ops kit/benchmarks
+          cp ops/README.md kit/ops/
+          cp benchmarks/{matrix.csv,matrix.svg,load.md,load-*.jsonl,REPORT.md} kit/benchmarks/
+          cp -r compatibility kit/
+          cd kit
+          echo "$GITHUB_SHA" > REVISION
+          find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
+          sha256sum -c SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MKRoute-0.4-private-kit
+          path: kit/
+          if-no-files-found: error

@@ -1,7 +1,7 @@
 """Linux release loopback microbenchmark. Only relay and adapter resource usage is counted."""
 import contextlib,os,shutil,socket,statistics,subprocess,tempfile,threading,time,json
 from pathlib import Path
-exe=Path("target/release/mk-route").resolve()
+exe=Path(os.getenv("MK_BINARY","target/release/mk-route")).resolve()
 host="127.0.0.1"
 def addr(n):return f"{host}:{n}"
 def metrics(p):

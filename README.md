@@ -1,3 +1,5 @@
+**Private beta** · [Start here](START-HERE.md) · [Benchmark methods](benchmarks/REPORT.md) · [Security review](SECURITY-REVIEW.md)
+
 > **Current version 0.4** · [Windows capture, test harness and routing](BETA.md) · [Relay operations](ops/README.md) · [Compatibility](GAMES.md). The following guide covers the preserved explicit-adapter mode. [Private release gates](RELEASE.md) [Latest validation](VALIDATION.md)
 
 # MK Route • explicit application adapter

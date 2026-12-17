@@ -69,5 +69,5 @@ with tempfile.TemporaryDirectory() as tmp:
     run("preflight",False)
     for bad in ["127.0.0.1:42","169.254.169.254:80","168.63.129.16:80","8.8.8.8:443;"]:
         inv.write_text(json.dumps({**config,"target":bad}))
-        run("check",False)
+        run("preflight",False)
     print("private enrollment, file allowlist and invalid inventory checks passed")
