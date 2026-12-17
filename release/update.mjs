@@ -46,11 +46,14 @@ function verifyWindows(file, manifest, run) {
     $stream = [IO.File]::Open($file, 'Open', 'Read', 'Read')
     try {
       if ($stream.Length -ne [long]$env:MK_VERIFIED_SIZE) {throw 'Size mismatch'}
-      if ((Get-FileHash -InputStream $stream -Algorithm SHA256).Hash -ne $env:MK_VERIFIED_HASH) {throw 'Hash mismatch'}
+      $digest = [Security.Cryptography.SHA256]::Create()
+      try { $hex = [BitConverter]::ToString($digest.ComputeHash($stream)).Replace('-', '') }
+      finally { $digest.Dispose() }
+      if ($hex -ne $env:MK_VERIFIED_HASH) {throw 'Hash mismatch'}
       try { $sig = Get-AuthenticodeSignature -LiteralPath $file }
-      catch { exit 42 }
+      catch { [Environment]::Exit(42) }
       if ($sig.Status -ne 'Valid' -or !$sig.TimeStamperCertificate -or !$sig.SignerCertificate) {
-        exit 42
+        [Environment]::Exit(42)
       }
       $sha = [Security.Cryptography.SHA256]::Create()
       $pin = [BitConverter]::ToString($sha.ComputeHash($sig.SignerCertificate.RawData)).Replace('-', '')
@@ -68,7 +71,7 @@ function verifyWindows(file, manifest, run) {
   try {
     execFileSync(
       "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
-      ["-NoProfile", "-NonInteractive", "-Command", script],
+      ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")],
       {
         windowsHide: true,
         stdio: ["ignore", "inherit", "pipe"],
@@ -86,6 +89,7 @@ function verifyWindows(file, manifest, run) {
   } catch (error) {
     if (error.status === 42)
       throw Error("Invalid Authenticode signature or missing timestamp");
+    if (process.env.MK_UPDATE_TEST === "1") console.error(error.status, error.stderr?.toString().slice(0, 1000));
     throw Error(
       "Windows verification or setup failed. Check the pinned signer, running apps and installer. Inspect recovery state.",
     );

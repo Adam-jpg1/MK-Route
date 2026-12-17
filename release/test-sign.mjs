@@ -128,6 +128,7 @@ try {
   const run = (...args) =>
     execFileSync(process.execPath, [cli, args[0], dir, ...args.slice(1)], {
       encoding: "utf8",
+      env: { ...process.env, MK_UPDATE_TEST: "1" },
       stdio: "pipe",
     });
   assert.throws(
