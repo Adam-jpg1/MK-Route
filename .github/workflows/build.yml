@@ -1,5 +1,8 @@
 name: Verify and package
-on: [push, pull_request]
+on:
+  pull_request:
+  push:
+    paths-ignore: ['windows/**', '.github/workflows/capture.yml', '**.md']
 permissions:
   contents: read
 jobs:
