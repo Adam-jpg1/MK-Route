@@ -128,3 +128,21 @@ p {
 svg {
   background: repeating-linear-gradient(#181a1e, #181a1e 24px, #272a30 25px);
 }
+.adapter {
+  margin-top: 16px;
+  padding: 4px 22px 20px;
+  background: #181a1e;
+  border: 1px solid #303238;
+  border-radius: 12px;
+}
+.adapter input {
+  width: 55%;
+  padding: 11px;
+  color: white;
+  background: #101114;
+  border: 1px solid #404450;
+  border-radius: 7px;
+}
+.adapter button:last-of-type {
+  background: #1265ed;
+}

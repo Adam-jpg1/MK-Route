@@ -1903,8 +1903,10 @@ name = "mk-route-desktop"
 version = "0.2.0"
 dependencies = [
  "mk-route",
+ "serde_json",
  "tauri",
  "tauri-build",
+ "tokio",
 ]
 
 [[package]]

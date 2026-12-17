@@ -66,6 +66,8 @@ fn public(ip: IpAddr) -> bool {
 }
 #[derive(Default)]
 pub struct Meter {
+    pub route: Mutex<String>,
+    pub measurements: Mutex<serde_json::Value>,
     pub bytes: AtomicU64,
     pub units: AtomicU64,
     pub errors: AtomicU64,
@@ -75,7 +77,7 @@ pub struct Meter {
 }
 impl Meter {
     pub fn report(&self) -> serde_json::Value {
-        serde_json::json!({"bytes":self.bytes.load(Relaxed),"units":self.units.load(Relaxed),"errors":self.errors.load(Relaxed),"active":self.active.load(Relaxed),"rejected":self.rejected.load(Relaxed)})
+        serde_json::json!({"route":*self.route.lock().unwrap(),"measurements":*self.measurements.lock().unwrap(),"bytes":self.bytes.load(Relaxed),"units":self.units.load(Relaxed),"errors":self.errors.load(Relaxed),"active":self.active.load(Relaxed),"rejected":self.rejected.load(Relaxed)})
     }
     fn charge(&self, n: usize) -> Result<()> {
         let mut g = self.window.lock().unwrap();
@@ -218,7 +220,7 @@ pub async fn server(bind: SocketAddr, dest: SocketAddr) -> Result<()> {
                 let mut h = [0; 33];
                 rx.read_exact(&mut h).await?;
                 ensure!(
-                    bool::from(secret.ct_eq(&h[1..])) && h[0] <= 1,
+                    bool::from(secret.ct_eq(&h[1..])) && h[0] <= 2,
                     "authentication or protocol"
                 );
                 Ok::<_, anyhow::Error>((h[0], Link { c, tx, rx }))
@@ -229,9 +231,24 @@ pub async fn server(bind: SocketAddr, dest: SocketAddr) -> Result<()> {
                 l.tx.write_all(&[1]).await?;
                 stream(tcp, l, m).await
             } else {
-                let s = UdpSocket::bind(any(dest)).await?;
+                let source = if bind.ip().is_loopback()
+                    && dest.ip().is_loopback()
+                    && bind.is_ipv4() == dest.is_ipv4()
+                {
+                    SocketAddr::new(bind.ip(), 0)
+                } else {
+                    any(dest)
+                };
+                let s = UdpSocket::bind(source).await?;
                 s.connect(dest).await?;
                 l.tx.write_all(&[1]).await?;
+                if kind == 2 {
+                    ensure!(m.active.load(Relaxed) < 24, "relay busy");
+                    let mut a = [0; 64];
+                    let label = dest.to_string();
+                    a[..label.len()].copy_from_slice(label.as_bytes());
+                    l.tx.write_all(&a).await?;
+                }
                 datagrams(l, Arc::new(s), None, m).await
             }
         });
@@ -271,6 +288,80 @@ impl Connector {
         .await?
     }
 }
+// Automatic selection is opt-in for byte-echo services only. Never probe a game.
+async fn choose(c: &Connector, d: SocketAddr, m: &M) -> Result<bool> {
+    let l = c.connect(2).await?;
+    let mut l = l;
+    let mut buf = [0; 64];
+    l.rx.read_exact(&mut buf).await?;
+    let name = std::str::from_utf8(&buf)?.trim_end_matches('\0');
+    ensure!(name.parse::<SocketAddr>()? == d, "echo target mismatch");
+    let s = UdpSocket::bind(any(d)).await?;
+    s.connect(d).await?;
+    let mut a = vec![];
+    let mut b = vec![];
+    for _ in 0..40 {
+        let id = rand::random::<[u8; 32]>();
+        let start = Instant::now();
+        let (direct, relay) = tokio::join!(
+            timeout(Duration::from_millis(350), async {
+                s.send(&id).await?;
+                let mut reply = [0; 64];
+                loop {
+                    let n = s.recv(&mut reply).await?;
+                    if reply[..n] == id {
+                        return Ok::<_, anyhow::Error>(start.elapsed().as_secs_f64() * 1000.);
+                    }
+                }
+            }),
+            timeout(Duration::from_millis(350), async {
+                l.c.send_datagram(id.to_vec().into())?;
+                loop {
+                    if l.c.read_datagram().await?.as_ref() == id {
+                        return Ok::<_, anyhow::Error>(start.elapsed().as_secs_f64() * 1000.);
+                    }
+                }
+            })
+        );
+        a.push(direct.ok().and_then(Result::ok));
+        b.push(relay.ok().and_then(Result::ok));
+        tokio::time::sleep(Duration::from_millis(30)).await;
+    }
+    let (direct, relay, win) = crate::compare(&a, &b);
+    let stable = win
+        && (0..2).all(|i| {
+            let j = i * 20;
+            (j..j + 20)
+                .filter(|&k| matches!((a[k],b[k]),(Some(x),Some(y)) if y+5.<x))
+                .count()
+                >= 16
+        });
+    let info = serde_json::json!({"direct":direct,"relay":relay,"relay_selected":stable});
+    eprintln!("{info}");
+    *m.measurements.lock().unwrap() = info;
+    Ok(stable)
+}
+async fn direct_udp(
+    dest: SocketAddr,
+    s: Arc<UdpSocket>,
+    addr: SocketAddr,
+    mut rx: mpsc::Receiver<Vec<u8>>,
+    profile: String,
+    pid: u32,
+    m: M,
+) -> Result<()> {
+    let u = UdpSocket::bind(any(dest)).await?;
+    u.connect(dest).await?;
+    let _active = Active::new(&m);
+    let mut buf = [0; MAX + 1];
+    loop {
+        tokio::select! {
+        _=tokio::time::sleep(IDLE)=>return Ok(()),
+        v=rx.recv()=>{let Some(v)=v else{return Ok(())};u.send(&v).await?;m.record(v.len())},
+        n=u.recv(&mut buf)=>{let n=n?;ensure!(n<=MAX&&crate::owner::check(addr,s.local_addr()?,false,&profile)==Some(pid),"invalid reply or owner");s.send_to(&buf[..n],addr).await?;m.record(n)}
+        }
+    }
+}
 pub async fn client(
     bind: SocketAddr,
     peer: SocketAddr,
@@ -288,33 +379,65 @@ pub async fn client(
     let mut flows: HashMap<(SocketAddr, u32), mpsc::Sender<Vec<u8>>> = HashMap::new();
     let slots = Arc::new(Semaphore::new(32));
     let mut buf = [0; MAX + 1];
+    let direct = if let Some(raw) = std::env::var_os("MK_AUTO_ECHO") {
+        let d: SocketAddr = raw.to_string_lossy().parse()?;
+        ensure!(
+            d.port() != 0
+                && d != bind
+                && (public(d.ip()) || (peer.ip().is_loopback() && d.ip().is_loopback())),
+            "invalid echo"
+        );
+        *meter.route.lock().unwrap() = "Testing echo paths".into();
+        let use_relay = choose(&con, d, &meter).await.unwrap_or_else(|_| {
+            meter.errors.fetch_add(1, Relaxed);
+            false
+        });
+        if use_relay {
+            None
+        } else {
+            Some(d)
+        }
+    } else {
+        None
+    };
+    *meter.route.lock().unwrap() = if direct.is_some() {
+        "Direct • insufficient relay evidence or unavailable".into()
+    } else if std::env::var_os("MK_AUTO_ECHO").is_some() {
+        format!("Relay {peer} • both echo windows favored relay")
+    } else {
+        format!("Manual relay {peer} • no improvement assumed")
+    };
     ready.send(())?;
     loop {
         let m = meter.clone();
         let c = con.clone();
         tokio::select! {
-        event=tcp.accept()=>{
-        let (s,addr)=event?;
-        if crate::owner::check(addr,bind,true,&path).is_none(){m.rejected.fetch_add(1,Relaxed);continue}
-        let Ok(permit)=slots.clone().try_acquire_owned() else{continue};
-        spawn(m.clone(),async move{let _p=permit;stream(s,c.connect(1).await?,m).await});
-        },
-        event=udp.recv_from(&mut buf)=>{
-        let (n,addr)=match event{Ok(v)=>v,Err(_)=>{m.errors.fetch_add(1,Relaxed);continue}};
-        let Some(pid)=crate::owner::check(addr,bind,false,&path) else{m.rejected.fetch_add(1,Relaxed);continue};
-        if n>MAX{m.rejected.fetch_add(1,Relaxed);continue}
-        flows.retain(|_,v|!v.is_closed());
-        let id=(addr,pid);
-        if !flows.contains_key(&id){
-        let Ok(permit)=slots.clone().try_acquire_owned() else{continue};
-        let (tx,rx)=mpsc::channel(64);flows.insert(id,tx);
-        let s=udp.clone();let profile=path.clone();
-        let stats=m.clone();
-        spawn(m.clone(),async move{let _p=permit;datagrams(c.connect(0).await?,s,Some((addr,rx,profile,pid)),stats).await});
-        }
-        if flows[&id].try_send(buf[..n].to_vec()).is_err(){m.errors.fetch_add(1,Relaxed);}
-        }
-        }
+               event=tcp.accept()=>{
+               let (s,addr)=event?;
+               if crate::owner::check(addr,bind,true,&path).is_none(){m.rejected.fetch_add(1,Relaxed);continue}
+               let Ok(permit)=slots.clone().try_acquire_owned() else{continue};
+               spawn(m.clone(),async move{let _p=permit;if let Some(dest)=direct{
+        let mut s=s;let mut remote=timeout(SETUP,TcpStream::connect(dest)).await??;
+        let _a=Active::new(&m);let (a,b)=tokio::io::copy_bidirectional(&mut s,&mut remote).await?;
+        m.bytes.fetch_add(a+b,Relaxed);Ok(())
+        }else{stream(s,c.connect(1).await?,m).await}});
+               },
+               event=udp.recv_from(&mut buf)=>{
+               let (n,addr)=match event{Ok(v)=>v,Err(_)=>{m.errors.fetch_add(1,Relaxed);continue}};
+               let Some(pid)=crate::owner::check(addr,bind,false,&path) else{m.rejected.fetch_add(1,Relaxed);continue};
+               if n>MAX{m.rejected.fetch_add(1,Relaxed);continue}
+               flows.retain(|_,v|!v.is_closed());
+               let id=(addr,pid);
+               if !flows.contains_key(&id){
+               let Ok(permit)=slots.clone().try_acquire_owned() else{continue};
+               let (tx,rx)=mpsc::channel(64);flows.insert(id,tx);
+               let s=udp.clone();let profile=path.clone();
+               let stats=m.clone();
+               spawn(m.clone(),async move{let _p=permit;if let Some(d)=direct{direct_udp(d,s,addr,rx,profile,pid,stats).await}else{datagrams(c.connect(0).await?,s,Some((addr,rx,profile,pid)),stats).await}});
+               }
+               if flows[&id].try_send(buf[..n].to_vec()).is_err(){m.errors.fetch_add(1,Relaxed);}
+               }
+               }
     }
 }
 #[test]

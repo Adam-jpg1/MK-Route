@@ -9,7 +9,7 @@ jobs:
       - uses: actions/checkout@v4
       - run: cargo test --locked
       - run: bash smoke.sh
-      - run: cargo build --release --locked && python3 pipeline.py
+      - run: cargo build --release --locked && python3 pipeline.py && timeout 50 python3 emulate.py
       - run: cargo install cargo-audit --locked && cargo audit && cd src-tauri && cargo audit
   windows:
     runs-on: windows-latest
@@ -29,8 +29,9 @@ jobs:
           cp src-tauri/target/release/mk-route-desktop.exe MKRoute.exe
       - uses: actions/upload-artifact@v4
         with:
-          name: MKRoute-lab-x64
+          name: MKRoute-dev-x64
           path: |
             MKRoute*.exe
             target/release/mk-route.exe
+      - run: ./install-test.ps1
       - run: npm audit --audit-level=high

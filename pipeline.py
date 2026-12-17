@@ -36,6 +36,7 @@ def probe(s,dest,n):
         values.append((time.perf_counter_ns()-start)/1e6)
     print(dest,"n",n,"median ms",statistics.median(values),"p95 ms",sorted(values)[int(.95*n)-1],flush=True)
 with tempfile.TemporaryDirectory() as tmp,contextlib.ExitStack() as stack:
+    stack.callback(os.chdir,os.getcwd())
     os.chdir(tmp)
     os.environ["MK_CREDENTIALS"]=tmp
     sp.run([binary,"init"],check=True)
