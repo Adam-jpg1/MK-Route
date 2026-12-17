@@ -46,12 +46,13 @@ jobs:
             windows/verify.ps1
             windows/checksums.json
             windows/Validate.cmd
-      - run: ./windows/test.ps1
       - run: ./windows/install.ps1
         id: install
       - run: python windows/test.py --supervisor
       - run: ./windows/install.ps1 -Remove
         if: always() && steps.install.outcome == 'success'
+      - run: ./windows/install.ps1 -Remove
+      - run: ./windows/test.ps1
       - uses: actions/upload-artifact@v4
         if: always()
         with:

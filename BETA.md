@@ -44,7 +44,7 @@ Choose the running Python interpreter (install Python separately for this manual
 python -c "import socket as s; u=s.socket(2,2); u.settimeout(5); u.connect(('127.0.0.1',41601)); print(u.getsockname()); u.send(b'mk'); print(u.recv(32))"
 ```
 
-Compare the printed port to the destination log, then disable and repeat. Check diagnostics and confirm MKCapture exits. Stop the test server with Ctrl+C and the relay with `Stop-Process -Id $relay.Id`. To remove the optional helper use elevated `.\install.ps1 -Remove`. Uninstall the UI separately in Windows Settings. The WinDivert driver is loaded on demand and shared with other consumers. Do not delete unrelated driver services. Delete the private test keys after the trial. Diagnostics export overwrites diagnostics.json in the desktop's local data directory. It omits executable names, credentials, raw IP addresses and payloads.
+Compare the printed port to the destination log, then disable and repeat. Check diagnostics and confirm MKCapture exits. Stop the test server with Ctrl+C and the relay with `Stop-Process -Id $relay.Id`. To remove the optional helper use elevated `.\install.ps1 -Remove`. Uninstall the UI separately in Windows Settings. The WinDivert driver is loaded on demand and shared with other consumers. Close other capture tools first. Removal requests unload only for a running WinDivert service pointing at the installed MK Route driver. If Windows still locks it, reboot and repeat removal. Do not delete unrelated driver services. Delete the private test keys after the trial. Diagnostics export overwrites diagnostics.json in the desktop's local data directory. It omits executable names, credentials, raw IP addresses and payloads.
 
 ## Supported scope and architecture
 
