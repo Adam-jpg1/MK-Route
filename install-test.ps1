@@ -6,8 +6,18 @@ for ($round=0;$round -lt 2;$round++) {
     if ($setup.ExitCode -ne 0) {throw 'NSIS startup failed'}
     $bin=Join-Path $folder 'mk-route-desktop.exe'
     if ($round -eq 0) {
-        node windows/ui.mjs $bin
-        if ($LASTEXITCODE) {throw 'Installed desktop control verification failed'}
+        if ($env:GITHUB_ACTIONS -ne 'true') {throw 'UI automation requires a disposable CI runner'}
+        $policy='HKCU:\Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments'
+        $name=Split-Path $bin -Leaf
+        if (!(Test-Path $policy)) {New-Item $policy -Force | Out-Null}
+        if ((Get-Item $policy).GetValue($name) -ne $null) {throw 'Existing WebView policy'}
+        try {
+            New-ItemProperty -Path $policy -Name $name -Value '--remote-debugging-port=43891' -PropertyType String | Out-Null
+            node windows/ui.mjs $bin
+            if ($LASTEXITCODE) {throw 'Installed desktop control verification failed'}
+        } finally {
+            Remove-ItemProperty -Path $policy -Name $name
+        }
     } else {
         $app=Start-Process $bin -PassThru
         Start-Sleep 6

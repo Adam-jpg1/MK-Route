@@ -1,0 +1,43 @@
+name: Installed desktop regression
+on:
+  push:
+    paths: ['windows/ui.mjs', 'install-test.ps1', '.github/workflows/retest.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  installed:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          name: MKRoute-0.4-dev-x64
+          run-id: 49994391961
+      - run: ./windows/components.ps1
+      - shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          "VSROOT=$vs" >> $env:GITHUB_ENV
+      - shell: cmd
+        run: |
+          call "%VSROOT%\VC\Auxiliary\Build\vcvars64.bat"
+          call windows\compile.cmd
+      - shell: pwsh
+        run: |
+          Copy-Item target/release/mk-route.exe windows/
+          $hashes=@{}
+          foreach ($f in 'MKCapture.exe','mk-route.exe','test.py','components.ps1') {
+            $hashes[$f]=(Get-FileHash "windows/$f").Hash
+          }
+          $hashes | ConvertTo-Json | Set-Content windows/checksums.json
+          ./windows/install.ps1
+        id: capture_install
+      - run: ./install-test.ps1
+        timeout-minutes: 4
+      - run: ./windows/install.ps1 -Remove
+        if: always() && steps.capture_install.outcome == 'success'

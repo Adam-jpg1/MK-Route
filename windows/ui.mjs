@@ -91,6 +91,10 @@ async function open(port) {
     if (app.exitCode !== null)
       throw Error("Desktop exited before navigation: " + app.exitCode);
     attempts++;
+    if (attempts === 40)
+      console.log(execFileSync("powershell.exe", ["-NoProfile","-Command",
+        "Get-CimInstance Win32_Process -Filter \"Name='msedgewebview2.exe'\" | ForEach-Object { @($_.ProcessId,$_.ParentProcessId,($_.CommandLine -match 'remote-debugging-port')) -join ' ' }; Get-Process -Id "+app.pid+" | Format-List MainWindowTitle,Responding; Get-NetTCPConnection -LocalPort "+port+" -ErrorAction SilentlyContinue; exit 0"
+      ], {encoding:"utf8"}));
     try {
       const pages = await (
         await fetch("http://127.0.0.1:" + port + "/json/list")
@@ -226,7 +230,7 @@ try {
   await exercise(41804, true);
   await end();
   await exercise(41804, false);
-  await open(43892);
+  await open(43891);
   await shows("Disabled •");
   await until(
     () =>
