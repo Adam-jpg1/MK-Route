@@ -67,6 +67,9 @@ fn public(ip: IpAddr) -> bool {
 }
 #[derive(Default)]
 pub struct Meter {
+    pub switches: AtomicU64,
+    pub rejoins: AtomicU64,
+    pub copies: AtomicU64,
     pub paths: Mutex<serde_json::Value>,
     pub route: Mutex<String>,
     pub measurements: Mutex<serde_json::Value>,
@@ -80,7 +83,7 @@ pub struct Meter {
 }
 impl Meter {
     pub fn report(&self) -> serde_json::Value {
-        serde_json::json!({"paths":*self.paths.lock().unwrap(),"route":*self.route.lock().unwrap(),"measurements":*self.measurements.lock().unwrap(),"bytes":self.bytes.load(Relaxed),"units":self.units.load(Relaxed),"udp":self.udp.load(Relaxed),"errors":self.errors.load(Relaxed),"active":self.active.load(Relaxed),"rejected":self.rejected.load(Relaxed)})
+        serde_json::json!({"switches":self.switches.load(Relaxed),"rejoins":self.rejoins.load(Relaxed),"copies":self.copies.load(Relaxed),"paths":if self.active.load(Relaxed)==0{serde_json::Value::Null}else{self.paths.lock().unwrap().clone()},"route":*self.route.lock().unwrap(),"measurements":*self.measurements.lock().unwrap(),"bytes":self.bytes.load(Relaxed),"units":self.units.load(Relaxed),"udp":self.udp.load(Relaxed),"errors":self.errors.load(Relaxed),"active":self.active.load(Relaxed),"rejected":self.rejected.load(Relaxed)})
     }
     fn charge(&self, n: usize) -> Result<()> {
         let mut g = self.window.lock().unwrap();
@@ -480,6 +483,10 @@ pub async fn client(
     let mut flows: HashMap<(SocketAddr, u32), mpsc::Sender<Vec<u8>>> = HashMap::new();
     let slots = Arc::new(Semaphore::new(32));
     let mut buf = [0; MAX + 1];
+    ensure!(
+        alternate.is_none() || std::env::var_os("MK_AUTO_ECHO").is_none(),
+        "echo measurements cannot select an unmeasured alternate path"
+    );
     let direct = if let Some(raw) = std::env::var_os("MK_AUTO_ECHO") {
         let d: SocketAddr = raw.to_string_lossy().parse()?;
         ensure!(
@@ -506,7 +513,11 @@ pub async fn client(
     } else if std::env::var_os("MK_AUTO_ECHO").is_some() {
         format!("Relay {peer} • both echo windows favored relay")
     } else {
-        format!("Manual relay {peer} • no improvement assumed")
+        if alternate.is_some() {
+            "Adaptive UDP • shared egress, TCP pinned to primary".into()
+        } else {
+            format!("Manual relay {peer} • no improvement assumed")
+        }
     };
     ready.send(())?;
     loop {

@@ -17,6 +17,14 @@ jobs:
       - run: python3 benchmarks/compare.py && git diff --exit-code benchmarks/simulation.csv
       - run: timeout 120 python3 benchmarks/hops.py
       - run: cargo install cargo-audit --locked && cargo audit && cd src-tauri && cargo audit
+  stability:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo build --release --locked
+      - run: python3 benchmarks/cycles.py
+      - run: python3 benchmarks/soak.py
   windows:
     runs-on: windows-latest
     steps:
@@ -35,9 +43,31 @@ jobs:
           cp src-tauri/target/release/mk-route-desktop.exe MKRoute.exe
       - uses: actions/upload-artifact@v4
         with:
-          name: MKRoute-0.3-dev-x64
+          name: MKRoute-0.4-dev-x64
           path: |
             MKRoute*.exe
             target/release/mk-route.exe
+      - run: ./windows/components.ps1
+      - shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          "VSROOT=$vs" >> $env:GITHUB_ENV
+      - shell: cmd
+        run: |
+          call "%VSROOT%\VC\Auxiliary\Build\vcvars64.bat"
+          call windows\compile.cmd
+      - shell: pwsh
+        run: |
+          Copy-Item target/release/mk-route.exe windows/
+          $hashes=@{}
+          foreach ($f in 'MKCapture.exe','mk-route.exe','test.py','components.ps1') {
+            $hashes[$f]=(Get-FileHash "windows/$f").Hash
+          }
+          $hashes | ConvertTo-Json | Set-Content windows/checksums.json
+          ./windows/install.ps1
+        id: capture_install
       - run: ./install-test.ps1
+        timeout-minutes: 4
+      - run: ./windows/install.ps1 -Remove
+        if: always() && steps.capture_install.outcome == 'success'
       - run: npm audit --audit-level=high

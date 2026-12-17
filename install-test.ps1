@@ -1,16 +1,22 @@
-$ErrorActionPreference = 'Stop'
-$folder = Join-Path $env:RUNNER_TEMP "mk-install"
-if (Test-Path $folder) { throw "Test folder already exists" }
-$setup = Start-Process -FilePath .\MKRoute-Setup.exe -ArgumentList "/S /D=$folder" -Wait -PassThru
-if ($setup.ExitCode -ne 0) { throw "Installer failed" }
-$bin = Join-Path $folder "mk-route-desktop.exe"
-$app = Start-Process -FilePath $bin -PassThru
-Start-Sleep -Seconds 6
-$app.Refresh()
-if ($app.HasExited) { throw "Early desktop exit" }
-Stop-Process -Id $app.Id
-$app.WaitForExit()
-$uninstall = Join-Path $folder "uninstall.exe"
-Start-Process -FilePath $uninstall -ArgumentList "/S" -Wait
-Start-Sleep -Seconds 5
-if (Test-Path $bin) { throw "Installed binary still present" }
+$ErrorActionPreference='Stop'
+$folder=Join-Path $env:RUNNER_TEMP "mk-install"
+if (Test-Path $folder) {throw 'Test folder exists'}
+for ($round=0;$round -lt 2;$round++) {
+    $setup=Start-Process .\MKRoute-Setup.exe -ArgumentList "/S /D=$folder" -Wait -PassThru
+    if ($setup.ExitCode -ne 0) {throw 'NSIS startup failed'}
+    $bin=Join-Path $folder 'mk-route-desktop.exe'
+    if ($round -eq 0) {
+        node windows/ui.mjs $bin
+        if ($LASTEXITCODE) {throw 'Installed desktop control verification failed'}
+    } else {
+        $app=Start-Process $bin -PassThru
+        Start-Sleep 6
+        if ($app.HasExited) {throw 'Early exit after reinstall'}
+        Stop-Process -Id $app.Id
+        $app.WaitForExit()
+    }
+    $uninstall=Join-Path $folder 'uninstall.exe'
+    $result=Start-Process $uninstall -ArgumentList '/S' -PassThru -Wait
+    Start-Sleep 4
+    if ($result.ExitCode -ne 0 -or (Test-Path $bin)) {throw 'Uninstall failed'}
+}

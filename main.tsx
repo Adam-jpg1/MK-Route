@@ -15,6 +15,9 @@ type Live = {
   confirmed: boolean;
   stats: {
     route: string;
+    switches: number;
+    rejoins: number;
+    copies: number;
     paths: null | {
       active: number;
       paths: ({
@@ -36,18 +39,26 @@ type Live = {
   };
 };
 function Adapter() {
+  const [pending, wait] = useState(false);
   const [apps, list] = useState<string[]>([]),
     [children, related] = useState<string[]>([]),
     [games, detected] = useState<string[]>([]),
-    [profiles, save] = useState<string[]>(() =>
-      JSON.parse(localStorage.getItem("profiles") || "[]"),
-    ),
+    [profiles, save] = useState<string[]>(() => {
+      try {
+        const p = JSON.parse(localStorage.getItem("profiles") || "[]");
+        return Array.isArray(p)
+          ? p.filter((x) => typeof x === "string").slice(0, 32)
+          : [];
+      } catch {
+        return [];
+      }
+    }),
     [capture, transparent] = useState(false),
     [path, choose] = useState(""),
     [live, show] = useState<Live | null>(null),
     [message, notify] = useState("");
   function poll() {
-    invoke<Live | null>("status")
+    return invoke<Live | null>("status")
       .then(show)
       .catch((e) => {
         show(null);
@@ -69,6 +80,8 @@ function Adapter() {
     return () => clearInterval(id);
   }, []);
   async function toggle() {
+    if (pending) return;
+    wait(true);
     notify("");
     try {
       await invoke("adapter", { path: live ? "" : path, capture });
@@ -77,9 +90,11 @@ function Adapter() {
         save(updated);
         localStorage.setItem("profiles", JSON.stringify(updated));
       }
-      poll();
+      await poll();
     } catch (e) {
       notify(String(e));
+    } finally {
+      wait(false);
     }
   }
   const stats = live?.stats,
@@ -115,7 +130,11 @@ function Adapter() {
         disabled={!!live}
         list="apps"
         value={live?.app || path}
-        onChange={(e) => choose(e.target.value)}
+        onChange={(e) => {
+          choose(e.target.value);
+          related([]);
+          notify("");
+        }}
         placeholder="Choose a running app or enter its full .exe path"
       />
       <datalist id="apps">
@@ -156,19 +175,30 @@ function Adapter() {
             {x}
           </button>
         ))}
-      <button disabled={!live && !path} onClick={toggle}>
+      <button disabled={pending || (!live && !path)} onClick={toggle}>
         {live ? "Disable" : "Save & arm"}
       </button>
       <p>
-        {message ||
-          (live?.capture && !live.confirmed
-            ? "Waiting for relay verification and Windows helper…"
-            : null) ||
+        {message && (
+          <span role="status">
+            {message}
+            <br />
+          </span>
+        )}{" "}
+        {(live?.capture && !live.confirmed
+          ? "Waiting for relay verification and Windows helper…"
+          : null) ||
           stats?.route ||
           (live ? "Starting…" : "Disabled • no local forwarding")}
       </p>
       {stats && (
         <>
+          {stats.paths && (
+            <p>
+              {stats.switches} switches · {stats.rejoins} rejoined paths ·{" "}
+              {stats.copies} additional UDP copies
+            </p>
+          )}
           <b>
             {stats.active} active flows　 {stats.bytes.toLocaleString()} payload
             bytes　 {stats.udp} UDP packets · {stats.units - stats.udp} stream
@@ -232,7 +262,7 @@ function App() {
     warn("");
     try {
       let x = await invoke<string>("benchmark");
-      set([JSON.parse(x), ...runs]);
+      set([JSON.parse(x), ...runs].slice(0, 50));
       select(0);
     } catch {
       warn("Check MK_TARGET, MK_RELAY, MK_KEY_FILE and local database access.");
@@ -249,7 +279,7 @@ function App() {
         <b>
           MK <span>ROUTE</span>
         </b>
-        <small>NETWORK LAB　 /　 0.3</small>
+        <small>NETWORK LAB　 /　 0.4</small>
       </header>
       <section>
         <div className="hole" />

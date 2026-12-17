@@ -193,6 +193,63 @@ impl Quality {
             + f64::from(self.load.saturating_sub(20)) * 2.
     }
 }
+enum Event {
+    Up(Connection, [u8; 80]),
+    Frame(Vec<u8>),
+    Down,
+}
+
+async fn follow(
+    con: &Connector,
+    id: Id,
+    index: usize,
+    out: &mpsc::Sender<(usize, Event)>,
+) -> Result<()> {
+    let mut l = con.connect(3).await?;
+    l.tx.write_all(&id).await?;
+    let mut proof = [0; 80];
+    timeout(SETUP, l.rx.read_exact(&mut proof)).await??;
+    if let Ok(expected) = std::env::var("MK_CAPTURE_TARGET") {
+        ensure!(
+            std::str::from_utf8(&proof[16..])?
+                .trim_end_matches('\0')
+                .parse::<SocketAddr>()?
+                == expected.parse()?,
+            "unexpected destination"
+        );
+    }
+    out.send((index, Event::Up(l.c.clone(), proof)))
+        .await
+        .map_err(|_| anyhow::anyhow!("session ended"))?;
+    loop {
+        let d = l.c.read_datagram().await?;
+        ensure!((9..=LIMIT).contains(&d.len()), "invalid downstream length");
+        out.send((index, Event::Frame(d.to_vec())))
+            .await
+            .map_err(|_| anyhow::anyhow!("session ended"))?;
+    }
+}
+
+fn preferable(active: &Quality, other: &Quality, dwell: Duration, mode: &str) -> bool {
+    if !other.ok {
+        return false;
+    }
+    if !active.ok {
+        return true;
+    }
+    let cost = active.score(mode);
+    other.samples.len() >= 5
+        && dwell >= Duration::from_secs(10)
+        && other.score(mode) + (cost * 0.1).max(4.) < cost
+}
+fn duplicate(mode: &str, seq: u64, active: &Quality, other: &Quality) -> bool {
+    matches!(mode, "competitive" | "stability")
+        && seq > 0
+        && seq % 10 == 0
+        && active.samples.iter().rev().take(5).any(Option::is_none)
+        && other.ok
+        && other.load < 24
+}
 pub(super) async fn run(
     c: Connector,
     alt: Connector,
@@ -204,34 +261,25 @@ pub(super) async fn run(
     let id = rand::random::<Id>();
     let mode = std::env::var("MK_MODE").unwrap_or_default();
     let mut links: [Option<Connection>; 2] = [None, None];
-    let mut quality = [Quality::default(), Quality::default()];
+    let mut q = [Quality::default(), Quality::default()];
     let mut tasks = tokio::task::JoinSet::new();
     let (tx, mut events) = mpsc::channel(128);
     for (i, con) in [c, alt].into_iter().enumerate() {
         let tx = tx.clone();
         tasks.spawn(async move {
-            let mut l = con.connect(3).await?;
-            l.tx.write_all(&id).await?;
-            let mut proof = vec![0; 80];
-            timeout(SETUP, l.rx.read_exact(&mut proof)).await??;
-            if let Ok(expected) = std::env::var("MK_CAPTURE_TARGET") {
-                ensure!(
-                    std::str::from_utf8(&proof[16..])?
-                        .trim_end_matches('\0')
-                        .parse::<SocketAddr>()?
-                        == expected.parse()?,
-                    "unexpected destination"
-                );
-            }
-            tx.send((i, Some(l.c.clone()), proof)).await?;
+            let mut delay = 1;
             loop {
-                let d = l.c.read_datagram().await?;
-                tx.send((i, None, d.to_vec()))
-                    .await
-                    .map_err(|_| anyhow::anyhow!("closed"))?;
+                let started = Instant::now();
+                let _ = follow(&con, id, i, &tx).await;
+                if tx.send((i, Event::Down)).await.is_err() {
+                    break;
+                }
+                if started.elapsed() > Duration::from_secs(15) {
+                    delay = 1
+                }
+                tokio::time::sleep(Duration::from_secs(delay)).await;
+                delay = (delay * 2).min(8);
             }
-            #[allow(unreachable_code)]
-            Ok::<(), anyhow::Error>(())
         });
     }
     drop(tx);
@@ -242,80 +290,120 @@ pub(super) async fn run(
     let mut last = Instant::now();
     let mut seq = 0u64;
     let mut tick = 0u64;
-    let mut wake = Instant::now() + Duration::from_millis(500);
+    let mut wake = Instant::now() + Duration::from_millis(250);
     let mut pending = VecDeque::new();
     let mut proof = None;
     let mut logged = None;
+    let mut joined = [false; 2];
     loop {
         let mut expired = false;
         tokio::select! {
-               _=tokio::time::sleep(IDLE.saturating_sub(last.elapsed()))=>return Ok(()),
-               _=tokio::time::sleep(order.wait()),if order.deadline.is_some()=>expired=true,
-               _=tokio::time::sleep(wake.saturating_duration_since(Instant::now()))=>{
-               tick+=1;
-               for (q,link) in quality.iter_mut().zip(&links){
-               if q.pending.take().is_some(){q.push(None)}
-               if let Some(c)=link{
-               if c.send_datagram(frame(PING,tick,&[]).into()).is_ok(){q.pending=Some((tick,Instant::now()))}else{q.ok=false}
-               }
-               }
-               let scores=[quality[0].score(&mode),quality[1].score(&mode)];
-               let best=1-current;
-               if quality[best].ok && (!quality[current].ok || (quality[best].samples.len()>=5&&changed.elapsed()>=Duration::from_secs(10)&&scores[best]+(scores[current]*0.1).max(4.)<scores[current])){
-               current=best;changed=Instant::now();
-               }
-               let healthy=quality.iter().all(|q|q.ok&&q.samples.len()>10&&q.samples.iter().rev().take(8).all(Option::is_some));
-               wake=Instant::now()+Duration::from_millis(if healthy{1500}else{500});
-               let info=quality.iter().map(|q|if q.samples.is_empty(){serde_json::Value::Null}else{serde_json::json!({"score":q.score(&mode),"healthy":q.ok,"load":q.load,"quality":crate::stats(&q.samples.iter().copied().collect::<Vec<_>>())})}).collect::<Vec<_>>();
-               *m.paths.lock().unwrap()=serde_json::json!({"active":current,"paths":info});
-               },
-               v=rx.recv()=>{let Some(v)=v else{return Ok(())};last=Instant::now();ensure!(pending.len()<64,"path queue full");pending.push_back(v);},
-               e=events.recv()=>{
-               let Some((i,link,d))=e else{anyhow::bail!("no paths")};
-               if let Some(l)=link{
-        if let Some(first)=&proof{ensure!(first==&d,"alternate does not share egress socket")}else{proof=Some(d)}
-        links[i]=Some(l);
-        }
-               else if d.len()==10&&d[0]==PING{
-               if let Some((k,t))=quality[i].pending{if k==number(&d){quality[i].pending=None;quality[i].load=d[9];quality[i].push(Some(t.elapsed().as_secs_f64()*1000.));}}
-               }else if (9..=LIMIT).contains(&d.len())&&d[0]==DOWN{order.insert(&d);}
-               }
-               }
-        while let Some(v) = pending.front() {
-            if links[current].is_none() {
-                if links[1 - current].is_none() {
-                    break;
+            _=tokio::time::sleep(IDLE.saturating_sub(last.elapsed()))=>return Ok(()),
+            _=tokio::time::sleep(order.wait()),if order.deadline.is_some()=>expired=true,
+            _=tokio::time::sleep(wake.saturating_duration_since(Instant::now()))=>{
+                tick+=1;
+                for (quality,link) in q.iter_mut().zip(&links){
+                    if quality.pending.take().is_some(){quality.push(None)}
+                    if quality.samples.len()>=4 && quality.samples.iter().rev().take(4).all(Option::is_none){if let Some(link)=link{link.close(1u32.into(),b"unresponsive path");} continue}
+                    if let Some(c)=link{
+                        if c.send_datagram(frame(PING,tick,&[]).into()).is_ok(){
+                            quality.pending=Some((tick,Instant::now()));
+                        }else{quality.ok=false}
+                    }
                 }
-                current = 1 - current;
+                if preferable(&q[current],&q[1-current],changed.elapsed(),&mode){
+                    current=1-current;
+                    changed=Instant::now();
+                }
+                let healthy=q.iter().all(|p|p.ok&&p.samples.len()>10&&p.samples.iter().rev().take(8).all(Option::is_some));
+                wake=Instant::now()+Duration::from_millis(if healthy{1000}else{250});
+                let info=q.iter().map(|p|if p.samples.is_empty(){serde_json::Value::Null}else{
+                    serde_json::json!({"score":p.score(&mode),"healthy":p.ok,"load":p.load,"quality":crate::stats(&p.samples.iter().copied().collect::<Vec<_>>())})
+                }).collect::<Vec<_>>();
+                *m.paths.lock().unwrap()=serde_json::json!({"active":current,"paths":info});
+            }
+            v=rx.recv()=>{
+                let Some(v)=v else{return Ok(())};
+                last=Instant::now();
+                if pending.len()==64 {pending.pop_front();m.rejected.fetch_add(1,Relaxed);}
+                pending.push_back((last,v));
+            }
+            event=events.recv()=>{
+                let Some((i,e))=event else{anyhow::bail!("no paths")};
+                match e{
+                    Event::Up(l,p)=>{
+                        // A restarted egress must never take over an existing game flow.
+                        if proof.is_some_and(|first|first!=p){
+                            m.rejected.fetch_add(1,Relaxed);
+                            l.close(1u32.into(),b"egress changed");
+                            continue
+                        }
+                        proof=Some(p);
+                        if joined[i]{m.rejoins.fetch_add(1,Relaxed);}
+                        joined[i]=true;
+                        q[i]=Quality::default();
+                        links[i]=Some(l);
+                        wake=Instant::now();
+                    }
+                    Event::Down=>{
+                        links[i]=None;
+                        q[i].ok=false;
+                        q[i].pending=None;
+                        m.errors.fetch_add(1,Relaxed);
+                    }
+                    Event::Frame(d) if links[i].is_some()=>{
+                        if d.len()==10&&d[0]==PING{
+                            if let Some((k,t))=q[i].pending{
+                                if k==number(&d){
+                                    q[i].pending=None;
+                                    q[i].load=d[9];
+                                    q[i].push(Some(t.elapsed().as_secs_f64()*1000.));
+                                }
+                            }
+                        }else if d[0]==DOWN {order.insert(&d);}
+                    }
+                    Event::Frame(_)=>{}
+                }
+            }
+        }
+        while let Some((at, v)) = pending.front() {
+            if at.elapsed()
+                > if seq == 0 {
+                    SETUP
+                } else {
+                    Duration::from_millis(250)
+                }
+            {
+                pending.pop_front();
+                m.rejected.fetch_add(1, Relaxed);
+                continue;
             }
             let bytes = frame(DATA, seq, v);
             let mut sent = false;
             for i in [current, 1 - current] {
                 let Some(l) = &links[i] else { continue };
-                if sent
-                    && !(matches!(mode.as_str(), "competitive" | "stability")
-                        && seq % 10 == 0
-                        && quality[current]
-                            .samples
-                            .iter()
-                            .rev()
-                            .take(5)
-                            .any(Option::is_none)
-                        && quality[i].ok)
-                {
+                if sent && !duplicate(&mode, seq, &q[current], &q[i]) {
                     break;
                 }
                 if l.send_datagram(bytes.clone().into()).is_ok() {
                     if !sent {
                         current = i;
+                    } else {
+                        m.copies.fetch_add(1, Relaxed);
                     }
                     sent = true;
                 }
             }
-            ensure!(sent, "all paths closed");
+            if !sent {
+                break;
+            }
             if logged != Some(current) {
+                if logged.is_some() {
+                    m.switches.fetch_add(1, Relaxed);
+                }
                 eprintln!("udp-path={current}");
                 logged = Some(current);
+                changed = Instant::now();
             }
             seq += 1;
             m.record(v.len());
@@ -332,6 +420,29 @@ pub(super) async fn run(
             m.udp.fetch_add(1, Relaxed);
         }
     }
+}
+#[test]
+fn bounded_decisions() {
+    let (mut a, mut b) = (Quality::default(), Quality::default());
+    for _ in 0..100 {
+        a.push(Some(90.));
+        b.push(Some(20.));
+    }
+    assert_eq!(a.samples.len(), 64);
+    assert!(!preferable(&a, &b, Duration::from_secs(9), "automatic"));
+    assert!(preferable(&a, &b, Duration::from_secs(10), "automatic"));
+    a.push(None);
+    assert_eq!(
+        (1..=100)
+            .filter(|&n| duplicate("competitive", n, &a, &b))
+            .count(),
+        10
+    );
+    assert!(!duplicate("automatic", 10, &a, &b));
+    b.load = 24;
+    assert!(!duplicate("competitive", 10, &a, &b));
+    a.push(None);
+    assert!(preferable(&a, &b, Duration::ZERO, "latency"));
 }
 #[test]
 fn reorder_and_drop_duplicates() {

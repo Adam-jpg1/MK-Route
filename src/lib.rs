@@ -219,7 +219,14 @@ pub fn run() -> Result<String> {
     let via = thread.join().map_err(|_| anyhow::anyhow!("probe failed"))?;
     let (d, r, candidate) = compare(&direct, &via);
     let report=serde_json::json!({"time":now(),"direct":d,"relay":r,"samples":[direct,via],"candidate":candidate}).to_string();
-    db()?.execute("INSERT INTO runs VALUES (?)", [&report])?;
+    let mut conn = db()?;
+    let tx = conn.transaction()?;
+    tx.execute("INSERT INTO runs VALUES (?)", [&report])?;
+    tx.execute(
+        "DELETE FROM runs WHERE rowid NOT IN (SELECT rowid FROM runs ORDER BY rowid DESC LIMIT 50)",
+        [],
+    )?;
+    tx.commit()?;
     Ok(report)
 }
 #[cfg(test)]

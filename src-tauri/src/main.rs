@@ -2,9 +2,14 @@
 use tauri::Manager;
 #[tauri::command]
 async fn benchmark() -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(|| mk_route::run().map_err(|e| e.to_string()))
-        .await
-        .map_err(|e| e.to_string())?
+    static LOCK: Mutex<()> = Mutex::new(());
+    let work = tauri::async_runtime::spawn_blocking(|| {
+        let _guard = LOCK
+            .try_lock()
+            .map_err(|_| "Benchmark already running".to_string())?;
+        mk_route::run().map_err(|e| e.to_string())
+    });
+    work.await.map_err(|e| e.to_string())?
 }
 #[tauri::command]
 fn history() -> Result<Vec<String>, String> {
@@ -193,6 +198,13 @@ fn export_report(state: tauri::State<Controller>, app: tauri::AppHandle) -> Resu
         .map_err(|e| e.to_string())?
         .join("diagnostics.json");
     let mut safe = stats;
+    safe["version"] = env!("CARGO_PKG_VERSION").into();
+    safe["capture"] = guard.as_ref().unwrap().capture.into();
+    safe["exported_unix"] = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
+        .into();
     safe.as_object_mut().unwrap().remove("route");
     std::fs::write(&p, safe.to_string()).map_err(|e| e.to_string())?;
     Ok(p.display().to_string())
