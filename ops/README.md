@@ -16,6 +16,7 @@ Replace **every** documentation IP in the copied inventory. Use a single operato
 
 ```sh
 python3 ops/fleet.py init "$HOME/regions.json" "$HOME/mk-vault"
+python3 ops/fleet.py preflight "$HOME/regions.json" "$HOME/mk-vault"
 python3 ops/fleet.py install "$HOME/regions.json" "$HOME/mk-vault"
 python3 ops/fleet.py check "$HOME/regions.json" "$HOME/mk-vault"
 python3 ops/fleet.py watch "$HOME/regions.json" "$HOME/mk-vault"

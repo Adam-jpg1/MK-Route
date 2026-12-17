@@ -11,7 +11,7 @@ try {
     Invoke-WebRequest -UseBasicParsing 'https://www.python.org/ftp/python/3.13.12/python-3.13.12-embed-amd64.zip' -OutFile $zip
     if ((Get-FileHash $zip).Hash -ne '76f238f606250c87c6beac75dccd35ee99070a13490555936abb6cb64ecce3d0') {throw 'Python digest mismatch'}
     Expand-Archive $zip -DestinationPath "$folder/runtime"
-    "MK Route 0.4  OS $([Environment]::OSVersion.Version)  UTC $([datetime]::UtcNow)" | Set-Content $log
+    "MK Route 0.4  OS $([Environment]::OSVersion.Version)  UTC $([datetime]::UtcNow)" | Tee-Object -FilePath $log
     foreach ($family in 'ipv4','ipv6') {
         & "$folder/runtime/python.exe" -I -u "$PSScriptRoot/test.py" "--$family" | Tee-Object -FilePath $log -Append
         if ($LASTEXITCODE) { throw "$family capture validation failed" }

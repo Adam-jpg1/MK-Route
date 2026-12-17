@@ -1,11 +1,11 @@
-# MK Route 0.3 · private integration guide
+# MK Route 0.4 · private integration guide
 
 **Status:** controlled engineering tests only. No real game is approved. No ads, payments or public proxy. The optional capture module is separate from the desktop installer until signing, compatibility and physical testing are complete.
 
 ## Verify on Windows x64
 
-1. On a disposable Windows 10 or 11 test PC close games and other packet-capture tools. Use the **MKRoute-integration** artifact from the same revision as the **MKRoute-0.3-dev-x64** application. Extract into a new private folder. Review the unsigned helper and scripts before granting administrator rights. Do not use a shared or untrusted writable folder.
-2. In an elevated PowerShell window in the integration folder run the following single command. It downloads the pinned official WinDivert package and portable test interpreter, verifies SHA-256 digests and checks the driver signature. It requires internet access for these downloads. No local Python, game, proxy setting or rented VPS is required.
+1. On a disposable Windows 10 or 11 test PC close games and other packet-capture tools. Use the **MKRoute-integration** artifact from the same revision as the **MKRoute-0.4-dev-x64** application. Extract into a new private folder. Review the unsigned helper and scripts before granting administrator rights. Do not use a shared or untrusted writable folder.
+2. Double-click **Validate.cmd** and review the UAC request. Check validation.log afterwards. Alternatively, in an elevated PowerShell window in the integration folder run the following single command. It downloads the pinned official WinDivert package and portable test interpreter, verifies SHA-256 digests and checks the driver signature. It requires internet access for these downloads. No local Python, game, proxy setting or rented VPS is required.
 
 ```powershell
 .\test.ps1
@@ -22,7 +22,7 @@ Use a trusted controlled endpoint, outside competitive play. The UI stays unpriv
 For a same-PC exercise, start a UDP echo server using the interpreter from the test folder. In a second normal PowerShell window run the remaining commands from that folder. Substitute the actual desktop path.
 
 ```powershell
-.\test-python\python.exe -c "import socket as s; u=s.socket(2,2); u.bind(('127.0.0.1',41601)); exec('while True:\n d,a=u.recvfrom(2000); print(a,flush=True); u.sendto(d.upper(),a)')"
+python -c "import socket as s; u=s.socket(2,2); u.bind(('127.0.0.1',41601)); exec('while True:\n d,a=u.recvfrom(2000); print(a,flush=True); u.sendto(d.upper(),a)')"
 ```
 
 ```powershell
@@ -38,10 +38,10 @@ $relay=Start-Process $cli -ArgumentList "forward $env:MK_FORWARD $env:MK_CAPTURE
 & "C:\Path\To\MKRoute.exe"
 ```
 
-Choose the running test-python interpreter. Select **Transparent capture**, click **Save & arm**, approve only the intended MKCapture helper, and wait for confirmation. In another terminal in the integration folder run
+Choose the running Python interpreter (install Python separately for this manual exercise). Select **Transparent capture**, click **Save & arm**, approve only the intended MKCapture helper, and wait for confirmation. In another terminal in the integration folder run
 
 ```powershell
-.\test-python\python.exe -c "import socket as s; u=s.socket(2,2); u.settimeout(5); u.connect(('127.0.0.1',41601)); print(u.getsockname()); u.send(b'mk'); print(u.recv(32))"
+python -c "import socket as s; u=s.socket(2,2); u.settimeout(5); u.connect(('127.0.0.1',41601)); print(u.getsockname()); u.send(b'mk'); print(u.recv(32))"
 ```
 
 Compare the printed port to the destination log, then disable and repeat. Check diagnostics and confirm MKCapture exits. Stop the test server with Ctrl+C and the relay with `Stop-Process -Id $relay.Id`. To remove the optional helper use elevated `.\install.ps1 -Remove`. Uninstall the UI separately in Windows Settings. The WinDivert driver is loaded on demand and shared with other consumers. Do not delete unrelated driver services. Delete the private test keys after the trial. Diagnostics export overwrites diagnostics.json in the desktop's local data directory. It omits executable names, credentials, raw IP addresses and payloads.
@@ -60,9 +60,9 @@ Compare the printed port to the destination log, then disable and repeat. Check 
 
 In the optional pair configuration, client → LA or New York → Dallas → fixed authorized destination. Both paths are authenticated QUIC links with hop-by-hop encryption. All relays are trusted with payloads. The client presents a random flow capability. Dallas returns a separate random per-session cookie and target. A mismatch stops the flow. One connected UDP socket at Dallas preserves the destination-facing source during ingress changes. TCP stays pinned to the primary ingress for its lifetime and has no stable-egress switching. Do not configure cyclic upstream chains.
 
-Set MK_ALTERNATE and the credential layout described in [operations](ops/README.md). MK_MODE accepts latency, competitive, stability or automatic (default). A 64-sample rolling score uses nearest-rank median/p95/p99, successive RTT variation, misses, positive EWMA deviation and egress load. End-to-egress probes include the intermediate hop. The algorithm does not know game RTT. After five samples a healthy challenger must beat the incumbent by 10% or 4 ms, whichever is higher, following a 10 s dwell. Two recent misses can trigger earlier switching. Probe cadence ranges from 500 to 1500 ms. Competitive and stability modes may duplicate every tenth outbound datagram during recent measured probe loss if another path is healthy. The budget is packet-count based. No downstream duplication. Duplicate suppression and a 64-frame window with a 4 ms gap timer bound reordering. Shared Wi-Fi, ISP and egress failures affect both paths.
+Set MK_ALTERNATE and the credential layout described in [operations](ops/README.md). MK_MODE accepts latency, competitive, stability or automatic (default). A 64-sample rolling score uses nearest-rank median/p95/p99, successive RTT variation, misses, positive EWMA deviation and egress load. End-to-egress probes include the intermediate hop. The algorithm does not know game RTT. After five samples a healthy challenger must beat the incumbent by 10% or 4 ms, whichever is higher, following a 10 s dwell. Two recent misses can trigger earlier switching. Healthy paths probe about once per second, with faster checks after misses. Competitive and stability modes may duplicate every tenth outbound datagram during recent measured probe loss if another path is healthy. The budget is packet-count based. No downstream duplication. Duplicate suppression and a 64-frame window with a 4 ms gap timer bound reordering. Shared Wi-Fi, ISP and egress failures affect both paths.
 
-No transparent direct-vs-game latency claim. For controlled echo servers, use the separate 0.2 automatic echo test with capture and alternate path variables **unset**. If direct wins or evidence is insufficient, leave capture disabled. Reconnect after egress failure, sleep or address changes. Standby switching is for already connected paths. A dead ingress is not automatically rejoined during that session. Probes do not keep idle game sessions alive indefinitely. The UI path panel reports the latest active flow snapshot. A complete historical per-region model is pending.
+No transparent direct-vs-game latency claim. For controlled echo servers, use the separate 0.2 automatic echo test with capture and alternate path variables **unset**. If direct wins or evidence is insufficient, leave capture disabled. Reconnect after egress failure, sleep or address changes. Disconnected ingress workers retry with bounded backoff. A different egress proof prevents admission. Probes do not keep idle game sessions alive indefinitely. The UI path panel reports the latest active flow snapshot. A complete historical per-region model is pending.
 
 ## Reproduction
 

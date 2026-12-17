@@ -1,12 +1,12 @@
-> **Current version 0.3** · [Windows capture, test harness and routing](BETA.md) · [Relay operations](ops/README.md) · [Compatibility](GAMES.md). The following guide covers the preserved explicit-adapter mode.
+> **Current version 0.4** · [Windows capture, test harness and routing](BETA.md) · [Relay operations](ops/README.md) · [Compatibility](GAMES.md). The following guide covers the preserved explicit-adapter mode. [Private release gates](RELEASE.md)
 
 # MK Route • explicit application adapter
 
-Experimental Windows x64 adapter for controlled applications with a configurable server endpoint. No account, ads, purchases or subscriptions. **No game has been validated.** This mode requires an application to connect to the local adapter. See the separate capture guide above for the 0.3 integration. [Original measurement lab and SQLite history](PHASE1.md) remain independent of application traffic.
+Experimental Windows x64 adapter for controlled applications with a configurable server endpoint. No account, ads, purchases or subscriptions. **No game has been validated.** This mode requires an application to connect to the local adapter. See the separate capture guide above for the 0.4 integration. [Original measurement lab and SQLite history](PHASE1.md) remain independent of application traffic.
 
 ## First test on Windows
 
-Get the MKRoute-0.3-dev-x64 artifact from a successful [Actions build](https://github.com/Adam-jpg1/MK-Route/actions). Extract it. MKRoute-Setup.exe installs the UI, MKRoute.exe runs it directly with WebView2, and target/release/mk-route.exe is the separate operator CLI. Use a private folder accessible only to your user for credentials. For a local exercise run the following in PowerShell from the extracted folder. This creates keys only once per empty directory.
+Get the MKRoute-0.4-dev-x64 artifact from a successful [Actions build](https://github.com/Adam-jpg1/MK-Route/actions). Extract it. MKRoute-Setup.exe installs the UI, MKRoute.exe runs it directly with WebView2, and target/release/mk-route.exe is the separate operator CLI. Use a private folder accessible only to your user for credentials. For a local exercise run the following in PowerShell from the extracted folder. This creates keys only once per empty directory.
 
 ```powershell
 $cli = (Resolve-Path .\target\release\mk-route.exe).Path

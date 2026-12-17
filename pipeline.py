@@ -71,6 +71,7 @@ with tempfile.TemporaryDirectory() as tmp,contextlib.ExitStack() as stack:
         missed(s)
     stop(bad)
     key.write_bytes(secret)
+    os.environ["MK_CAPTURE_TARGET"]=spec(target)
     client=start(app)
     with sock() as s,sock() as other:
         s.sendto(b"malformed",relay)
@@ -106,6 +107,16 @@ with tempfile.TemporaryDirectory() as tmp,contextlib.ExitStack() as stack:
         s.sendto(b"fail",adapter)
         missed(s)
         probe(other,target,10)
+    # A legitimate relay restarted with a different live endpoint must receive no payload there.
+    with sock() as forbidden, sock() as fresh:
+        forbidden.bind((host,0))
+        wrong=run("forward",spec(relay),spec(forbidden.getsockname()))
+        fresh.sendto(b"bound",adapter)
+        forbidden.settimeout(1.5)
+        try: forbidden.recvfrom(2048)
+        except TimeoutError: pass
+        else: raise AssertionError("relay target changed after authorization")
+        stop(wrong)
     # A fresh local source port must recover without restarting the adapter.
     server=run("forward",spec(relay),spec(target))
     with sock() as fresh:probe(fresh,adapter,10)

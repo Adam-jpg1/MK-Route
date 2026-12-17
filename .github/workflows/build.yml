@@ -31,6 +31,7 @@ jobs:
       - run: cargo build --release --locked
       - run: python3 benchmarks/cycles.py
       - run: python3 ops/test_fleet.py
+      - run: python3 compatibility/test_review.py
       - run: python3 benchmarks/soak.py
   windows:
     runs-on: windows-latest
@@ -40,6 +41,7 @@ jobs:
         with:
           node-version: 24
       - run: npm ci
+      - run: node release/test-sign.mjs
       - run: npm run build
       - run: cargo build --release --locked
       - run: python pipeline.py
