@@ -43,7 +43,7 @@ function App() {
         <b>
           MK <span>ROUTE</span>
         </b>
-        <small>NETWORK LAB　 /　 0.1</small>
+        <small>NETWORK LAB　 /　 0.2</small>
       </header>
       <section>
         <div className="hole" />

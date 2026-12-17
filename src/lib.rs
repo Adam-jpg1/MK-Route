@@ -1,3 +1,5 @@
+pub mod flow;
+pub mod owner;
 use anyhow::{ensure, Result};
 use chacha20poly1305::{
     aead::{Aead, KeyInit},
@@ -53,17 +55,21 @@ fn exchange(s: &UdpSocket, c: &Cipher, via: bool) -> Result<()> {
     let p = seal(c, 0, &id);
     s.send(&if via { seal(c, 2, &p) } else { p })?;
     let mut buf = [0; 512];
-    let n = s.recv(&mut buf)?;
-    let reply = if via {
-        open(c, &buf[..n], 3).unwrap_or_default()
-    } else {
-        buf[..n].to_vec()
-    };
-    ensure!(
-        open(c, &reply, 1).as_deref() == Some(id.as_slice()),
-        "invalid echo"
-    );
-    Ok(())
+    let end = Instant::now() + Duration::from_millis(500);
+    loop {
+        let left = end.saturating_duration_since(Instant::now());
+        ensure!(!left.is_zero(), "echo timeout");
+        s.set_read_timeout(Some(left))?;
+        let n = s.recv(&mut buf)?;
+        let reply = if via {
+            open(c, &buf[..n], 3).unwrap_or_default()
+        } else {
+            buf[..n].to_vec()
+        };
+        if open(c, &reply, 1).as_deref() == Some(id.as_slice()) {
+            return Ok(());
+        }
+    }
 }
 pub fn serve(bind: SocketAddr, target: Option<SocketAddr>) -> Result<()> {
     let c = key()?;
@@ -96,10 +102,27 @@ pub fn serve(bind: SocketAddr, target: Option<SocketAddr>) -> Result<()> {
         }
         count += 1;
         let response = if let Some(u) = &upstream {
+            let Some(id) = open(&c, &body, 0) else {
+                continue;
+            };
             if u.send(&body).is_err() {
                 continue;
             }
-            let Ok(113) = u.recv(&mut buf) else { continue };
+            let end = Instant::now() + Duration::from_millis(500);
+            let matched = loop {
+                let left = end.saturating_duration_since(Instant::now());
+                if left.is_zero() {
+                    break false;
+                }
+                u.set_read_timeout(Some(left))?;
+                let Ok(n) = u.recv(&mut buf) else { break false };
+                if n == 113 && open(&c, &buf[..n], 1).as_ref() == Some(&id) {
+                    break true;
+                }
+            };
+            if !matched {
+                continue;
+            }
             seal(&c, 3, &buf[..113])
         } else {
             seal(&c, 1, &body)
@@ -138,11 +161,15 @@ fn stats(samples: &[Option<f64>]) -> Stats {
         forecast,
     }
 }
-fn probe(peer: SocketAddr, via: bool) -> Result<Vec<Option<f64>>> {
-    let c = key()?;
-    let s = socket(peer)?;
-    Ok((0..40)
+fn probe(
+    s: UdpSocket,
+    c: Cipher,
+    via: bool,
+    sync: std::sync::Arc<std::sync::Barrier>,
+) -> Vec<Option<f64>> {
+    (0..40)
         .map(|_| {
+            sync.wait();
             let start = Instant::now();
             let ms = exchange(&s, &c, via)
                 .ok()
@@ -150,7 +177,7 @@ fn probe(peer: SocketAddr, via: bool) -> Result<Vec<Option<f64>>> {
             std::thread::sleep(Duration::from_millis(100));
             ms
         })
-        .collect())
+        .collect()
 }
 fn db() -> Result<rusqlite::Connection> {
     let db = rusqlite::Connection::open("route.db")?;
@@ -174,6 +201,8 @@ fn compare(direct: &[Option<f64>], via: &[Option<f64>]) -> (Stats, Stats, bool) 
     let candidate = wins >= 32
         && r.received >= 38
         && r.loss <= d.loss
+        && r.median < d.median
+        && r.jitter.unwrap_or_default() <= d.jitter.unwrap_or_default() + 2.0
         && r.p95 < d.p95
         && r.avg < d.avg
         && r.forecast < d.forecast;
@@ -182,11 +211,12 @@ fn compare(direct: &[Option<f64>], via: &[Option<f64>]) -> (Stats, Stats, bool) 
 pub fn run() -> Result<String> {
     let target = std::env::var("MK_TARGET")?.parse()?;
     let relay = std::env::var("MK_RELAY")?.parse()?;
-    let thread = std::thread::spawn(move || probe(relay, true));
-    let direct = probe(target, false)?;
-    let via = thread
-        .join()
-        .map_err(|_| anyhow::anyhow!("probe failed"))??;
+    let (a, b, c) = (socket(target)?, socket(relay)?, key()?);
+    let sync = std::sync::Arc::new(std::sync::Barrier::new(2));
+    let (other, c2) = (sync.clone(), c.clone());
+    let thread = std::thread::spawn(move || probe(b, c2, true, other));
+    let direct = probe(a, c, false, sync);
+    let via = thread.join().map_err(|_| anyhow::anyhow!("probe failed"))?;
     let (d, r, candidate) = compare(&direct, &via);
     let report=serde_json::json!({"time":now(),"direct":d,"relay":r,"samples":[direct,via],"candidate":candidate}).to_string();
     db()?.execute("INSERT INTO runs VALUES (?)", [&report])?;

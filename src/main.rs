@@ -1,6 +1,20 @@
 fn main() -> anyhow::Result<()> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     match args.as_slice() {
+        [cmd] if cmd == "init" => mk_route::flow::init(),
+        [cmd, b, d] if cmd == "forward" => {
+            tokio::runtime::Runtime::new()?.block_on(mk_route::flow::server(b.parse()?, d.parse()?))
+        }
+        [cmd, b, d, path] if cmd == "adapter" => {
+            let (tx, _rx) = std::sync::mpsc::channel();
+            tokio::runtime::Runtime::new()?.block_on(mk_route::flow::client(
+                b.parse()?,
+                d.parse()?,
+                path.clone(),
+                Default::default(),
+                tx,
+            ))
+        }
         [cmd, addr] if cmd == "echo" => mk_route::serve(addr.parse()?, None),
         [cmd, addr, target] if cmd == "relay" => {
             mk_route::serve(addr.parse()?, Some(target.parse()?))

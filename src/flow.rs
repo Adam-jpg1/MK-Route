@@ -1,0 +1,334 @@
+//! Explicit loopback adapter. No interface, DNS or default route changes.
+use anyhow::{ensure, Result};
+use quinn::{rustls, Connection, Endpoint, RecvStream, SendStream};
+use std::{
+    collections::HashMap,
+    net::{IpAddr, SocketAddr},
+    sync::{
+        atomic::{AtomicU64, Ordering::Relaxed},
+        Arc, Mutex,
+    },
+    time::{Duration, Instant},
+};
+use subtle::ConstantTimeEq;
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::{TcpListener, TcpStream, UdpSocket},
+    sync::{mpsc, Semaphore},
+    time::timeout,
+};
+const IDLE: Duration = Duration::from_secs(30);
+const SETUP: Duration = Duration::from_secs(6);
+const MAX: usize = 1100;
+pub fn init() -> Result<()> {
+    let pair = rcgen::generate_simple_self_signed(vec!["route.invalid".to_string()])?;
+    for (path, data) in [
+        ("server.key", pair.signing_key.serialize_der()),
+        ("relay.der", pair.cert.der().to_vec()),
+        ("client.key", rand::random::<[u8; 32]>().to_vec()),
+    ] {
+        let mut opt = std::fs::OpenOptions::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opt.mode(0o600);
+        }
+        let mut f = opt.create_new(true).write(true).open(path)?;
+        std::io::Write::write_all(&mut f, &data)?;
+    }
+    Ok(())
+}
+fn read(name: &str) -> Result<Vec<u8>> {
+    Ok(std::fs::read(
+        std::path::PathBuf::from(std::env::var("MK_CREDENTIALS")?).join(name),
+    )?)
+}
+fn public(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(a) => {
+            let [x, y, z, _] = a.octets();
+            !matches!(x, 0 | 10 | 127 | 224..=255)
+                && !matches!(
+                    (x, y),
+                    (100, 64..=127) | (169, 254) | (172, 16..=31) | (192, 0 | 168) | (198, 18 | 19)
+                )
+                && !matches!((x, y, z), (192, 88, 99) | (198, 51, 100) | (203, 0, 113))
+                && a.octets() != [168, 63, 129, 16]
+        }
+        IpAddr::V6(a) => {
+            let [x, y, ..] = a.segments();
+            (0x2000..0x4000).contains(&x)
+                && x != 0x2002
+                && x != 0x3fff
+                && !(x == 0x2001 && (y < 0x200 || y == 0xdb8))
+        }
+    }
+}
+#[derive(Default)]
+pub struct Meter {
+    pub bytes: AtomicU64,
+    pub units: AtomicU64,
+    pub errors: AtomicU64,
+    pub active: AtomicU64,
+    pub rejected: AtomicU64,
+    window: Mutex<Option<(Instant, u64, u64)>>,
+}
+impl Meter {
+    pub fn report(&self) -> serde_json::Value {
+        serde_json::json!({"bytes":self.bytes.load(Relaxed),"units":self.units.load(Relaxed),"errors":self.errors.load(Relaxed),"active":self.active.load(Relaxed),"rejected":self.rejected.load(Relaxed)})
+    }
+    fn charge(&self, n: usize) -> Result<()> {
+        let mut g = self.window.lock().unwrap();
+        let w = g.get_or_insert((Instant::now(), 0, 0));
+        if w.0.elapsed() >= Duration::from_secs(1) {
+            *w = (Instant::now(), 0, 0)
+        }
+        w.1 += n as u64;
+        w.2 += 1;
+        ensure!(w.1 <= 2_000_000 && w.2 <= 5000, "capacity limit");
+        Ok(())
+    }
+    fn record(&self, n: usize) {
+        self.bytes.fetch_add(n as u64, Relaxed);
+        self.units.fetch_add(1, Relaxed);
+    }
+}
+type M = Arc<Meter>;
+struct Active(M);
+impl Active {
+    fn new(m: &M) -> Self {
+        m.active.fetch_add(1, Relaxed);
+        Self(m.clone())
+    }
+}
+impl Drop for Active {
+    fn drop(&mut self) {
+        self.0.active.fetch_sub(1, Relaxed);
+    }
+}
+fn spawn(m: M, f: impl std::future::Future<Output = Result<()>> + Send + 'static) {
+    tokio::spawn(async move {
+        if let Err(e) = f.await {
+            m.errors.fetch_add(1, Relaxed);
+            eprintln!("flow: {e}")
+        }
+    });
+}
+fn transport() -> Arc<quinn::TransportConfig> {
+    let mut t = quinn::TransportConfig::default();
+    t.max_concurrent_bidi_streams(1u32.into())
+        .max_concurrent_uni_streams(0u32.into())
+        .max_idle_timeout(Some(quinn::VarInt::from_u32(15000).into()))
+        .keep_alive_interval(Some(Duration::from_secs(5)))
+        .datagram_receive_buffer_size(Some(128 * 1024))
+        .datagram_send_buffer_size(128 * 1024)
+        .receive_window(262144u32.into())
+        .send_window(262144);
+    Arc::new(t)
+}
+struct Link {
+    c: Connection,
+    tx: SendStream,
+    rx: RecvStream,
+}
+async fn stream(mut tcp: TcpStream, mut l: Link, m: M) -> Result<()> {
+    tcp.set_nodelay(true)?;
+    let _active = Active::new(&m);
+    let (mut a, mut b) = ([0; 16384], [0; 16384]);
+    let (mut up, mut down) = (true, true);
+    while up || down {
+        tokio::select! {
+        _=tokio::time::sleep(IDLE)=>break,
+        n=tcp.read(&mut a),if up=>{let n=n?;if n==0{up=false;l.tx.finish()?}else{m.charge(n)?;timeout(IDLE,l.tx.write_all(&a[..n])).await??;m.record(n)}},
+        n=l.rx.read(&mut b),if down=>{if let Some(n)=n?{m.charge(n)?;timeout(IDLE,tcp.write_all(&b[..n])).await??;m.record(n)}else{down=false;tcp.shutdown().await?}}
+        }
+    }
+    if !up {
+        let _ = timeout(SETUP, l.tx.stopped()).await;
+    }
+    Ok(())
+}
+async fn datagrams(
+    l: Link,
+    s: Arc<UdpSocket>,
+    mut local: Option<(SocketAddr, mpsc::Receiver<Vec<u8>>, String, u32)>,
+    m: M,
+) -> Result<()> {
+    let _active = Active::new(&m);
+    let mut buf = [0; MAX + 1];
+    loop {
+        tokio::select! {
+        _=tokio::time::sleep(IDLE)=>return Ok(()),
+        data=async{if let Some((_,rx,_,_))=&mut local{Ok(rx.recv().await)}else{let n=s.recv(&mut buf).await?; Ok::<_,std::io::Error>(Some(buf[..n].to_vec()))}}=>{
+        let Some(data)=data? else{return Ok(())};let n=data.len();ensure!(n<=MAX,"oversized datagram");m.charge(n)?;
+        l.c.send_datagram_wait(data.into()).await?;m.record(n)
+        },
+        result=l.c.read_datagram()=>{
+        let data=match result{Ok(d)=>d,Err(quinn::ConnectionError::ApplicationClosed(_))=>return Ok(()),Err(e)=>return Err(e.into())};
+        let n=data.len();ensure!(n<=MAX,"oversized datagram");m.charge(n)?;
+        if let Some((peer,_,path,pid))=&local{ensure!(crate::owner::check(*peer,s.local_addr()?,false,path)==Some(*pid),"owner changed");s.send_to(&data,*peer).await?;}else{s.send(&data).await?;}m.record(n)
+        }
+        }
+    }
+}
+fn any(a: SocketAddr) -> SocketAddr {
+    if a.is_ipv4() { "0.0.0.0:0" } else { "[::]:0" }
+        .parse()
+        .unwrap()
+}
+fn token() -> Result<[u8; 32]> {
+    read("client.key")?
+        .try_into()
+        .map_err(|_| anyhow::anyhow!("invalid client key"))
+}
+pub async fn server(bind: SocketAddr, dest: SocketAddr) -> Result<()> {
+    ensure!(
+        dest.port() > 0
+            && (public(dest.ip()) || (bind.ip().is_loopback() && dest.ip().is_loopback())),
+        "restricted destination"
+    );
+    let secret = token()?;
+    let mut cfg = quinn::ServerConfig::with_single_cert(
+        vec![read("relay.der")?.into()],
+        rustls::pki_types::PrivatePkcs8KeyDer::from(read("server.key")?).into(),
+    )?;
+    cfg.transport_config(transport());
+    cfg.migration(false);
+    let ep = Endpoint::server(cfg, bind)?;
+    let slots = Arc::new(Semaphore::new(32));
+    let meter = M::default();
+    let mut health = tokio::time::interval(Duration::from_secs(10));
+    loop {
+        let incoming = tokio::select! {_=health.tick()=>{eprintln!("{}",meter.report());continue},x=ep.accept()=>x};
+        let Some(i) = incoming else { break };
+        if !i.remote_address_validated() {
+            let _ = i.retry();
+            continue;
+        }
+        let Ok(permit) = slots.clone().try_acquire_owned() else {
+            i.refuse();
+            continue;
+        };
+        let m = meter.clone();
+        spawn(m.clone(), async move {
+            let _permit = permit;
+            let (kind, mut l) = timeout(SETUP, async {
+                let c = i.await?;
+                let (tx, mut rx) = c.accept_bi().await?;
+                let mut h = [0; 33];
+                rx.read_exact(&mut h).await?;
+                ensure!(
+                    bool::from(secret.ct_eq(&h[1..])) && h[0] <= 1,
+                    "authentication or protocol"
+                );
+                Ok::<_, anyhow::Error>((h[0], Link { c, tx, rx }))
+            })
+            .await??;
+            if kind == 1 {
+                let tcp = timeout(SETUP, TcpStream::connect(dest)).await??;
+                l.tx.write_all(&[1]).await?;
+                stream(tcp, l, m).await
+            } else {
+                let s = UdpSocket::bind(any(dest)).await?;
+                s.connect(dest).await?;
+                l.tx.write_all(&[1]).await?;
+                datagrams(l, Arc::new(s), None, m).await
+            }
+        });
+    }
+    Ok(())
+}
+#[derive(Clone)]
+struct Connector {
+    ep: Endpoint,
+    peer: SocketAddr,
+    secret: [u8; 32],
+}
+impl Connector {
+    fn new(peer: SocketAddr) -> Result<Self> {
+        let mut roots = rustls::RootCertStore::empty();
+        roots.add(read("relay.der")?.into())?;
+        let mut cfg = quinn::ClientConfig::with_root_certificates(Arc::new(roots))?;
+        cfg.transport_config(transport());
+        let mut ep = Endpoint::client(any(peer))?;
+        ep.set_default_client_config(cfg);
+        Ok(Self {
+            ep,
+            peer,
+            secret: token()?,
+        })
+    }
+    async fn connect(&self, kind: u8) -> Result<Link> {
+        timeout(SETUP, async {
+            let c = self.ep.connect(self.peer, "route.invalid")?.await?;
+            let (mut tx, mut rx) = c.open_bi().await?;
+            tx.write_all(&[&[kind][..], &self.secret].concat()).await?;
+            let mut ack = [0];
+            rx.read_exact(&mut ack).await?;
+            ensure!(ack == [1], "no admission");
+            Ok(Link { c, tx, rx })
+        })
+        .await?
+    }
+}
+pub async fn client(
+    bind: SocketAddr,
+    peer: SocketAddr,
+    path: String,
+    meter: M,
+    ready: std::sync::mpsc::Sender<()>,
+) -> Result<()> {
+    ensure!(
+        bind.ip() == std::net::Ipv4Addr::LOCALHOST && bind.port() > 0,
+        "use IPv4 loopback"
+    );
+    let con = Connector::new(peer)?;
+    let tcp = TcpListener::bind(bind).await?;
+    let udp = Arc::new(UdpSocket::bind(bind).await?);
+    let mut flows: HashMap<(SocketAddr, u32), mpsc::Sender<Vec<u8>>> = HashMap::new();
+    let slots = Arc::new(Semaphore::new(32));
+    let mut buf = [0; MAX + 1];
+    ready.send(())?;
+    loop {
+        let m = meter.clone();
+        let c = con.clone();
+        tokio::select! {
+        event=tcp.accept()=>{
+        let (s,addr)=event?;
+        if crate::owner::check(addr,bind,true,&path).is_none(){m.rejected.fetch_add(1,Relaxed);continue}
+        let Ok(permit)=slots.clone().try_acquire_owned() else{continue};
+        spawn(m.clone(),async move{let _p=permit;stream(s,c.connect(1).await?,m).await});
+        },
+        event=udp.recv_from(&mut buf)=>{
+        let (n,addr)=match event{Ok(v)=>v,Err(_)=>{m.errors.fetch_add(1,Relaxed);continue}};
+        let Some(pid)=crate::owner::check(addr,bind,false,&path) else{m.rejected.fetch_add(1,Relaxed);continue};
+        if n>MAX{m.rejected.fetch_add(1,Relaxed);continue}
+        flows.retain(|_,v|!v.is_closed());
+        let id=(addr,pid);
+        if !flows.contains_key(&id){
+        let Ok(permit)=slots.clone().try_acquire_owned() else{continue};
+        let (tx,rx)=mpsc::channel(64);flows.insert(id,tx);
+        let s=udp.clone();let profile=path.clone();
+        let stats=m.clone();
+        spawn(m.clone(),async move{let _p=permit;datagrams(c.connect(0).await?,s,Some((addr,rx,profile,pid)),stats).await});
+        }
+        if flows[&id].try_send(buf[..n].to_vec()).is_err(){m.errors.fetch_add(1,Relaxed);}
+        }
+        }
+    }
+}
+#[test]
+fn restricted() {
+    for ip in [
+        "::1",
+        "127.0.0.1",
+        "169.254.169.254",
+        "168.63.129.16",
+        "::ffff:10.0.0.1",
+        "fc00::1",
+        "100.100.100.200",
+        "192.168.1.1",
+    ] {
+        assert!(!public(ip.parse().unwrap()))
+    }
+}
