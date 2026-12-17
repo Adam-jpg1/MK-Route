@@ -2,7 +2,7 @@ name: Verify and package
 on:
   pull_request:
   push:
-    paths-ignore: ['windows/**', '.github/workflows/capture.yml', '**.md']
+    paths-ignore: ['**.md']
 permissions:
   contents: read
 jobs:
@@ -17,6 +17,12 @@ jobs:
       - run: python3 benchmarks/compare.py && git diff --exit-code benchmarks/simulation.csv
       - run: timeout 120 python3 benchmarks/hops.py
       - run: cargo install cargo-audit --locked && cargo audit && cd src-tauri && cargo audit
+  container:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash ops/test-container.sh
   stability:
     runs-on: ubuntu-latest
     timeout-minutes: 12
@@ -24,6 +30,7 @@ jobs:
       - uses: actions/checkout@v4
       - run: cargo build --release --locked
       - run: python3 benchmarks/cycles.py
+      - run: python3 ops/test_fleet.py
       - run: python3 benchmarks/soak.py
   windows:
     runs-on: windows-latest

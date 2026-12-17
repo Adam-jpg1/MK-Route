@@ -184,6 +184,12 @@ fn any(a: SocketAddr) -> SocketAddr {
         .parse()
         .unwrap()
 }
+fn target_label(addr: SocketAddr) -> [u8; 64] {
+    let mut label = [0; 64];
+    let s = addr.to_string();
+    label[..s.len()].copy_from_slice(s.as_bytes());
+    label
+}
 fn token() -> Result<[u8; 32]> {
     read("client.key")?
         .try_into()
@@ -195,6 +201,7 @@ pub async fn server(bind: SocketAddr, dest: SocketAddr) -> Result<()> {
             && (public(dest.ip()) || (bind.ip().is_loopback() && dest.ip().is_loopback())),
         "restricted destination"
     );
+    ensure!(bind != dest, "relay cannot forward to itself");
     let secret = token()?;
     let mut cfg = quinn::ServerConfig::with_single_cert(
         vec![read("relay.der")?.into()],
@@ -239,9 +246,17 @@ pub async fn server(bind: SocketAddr, dest: SocketAddr) -> Result<()> {
                 let mut h = [0; 33];
                 rx.read_exact(&mut h).await?;
                 ensure!(
-                    bool::from(secret.ct_eq(&h[1..])) && h[0] <= 5,
+                    bool::from(secret.ct_eq(&h[1..])) && (h[0] <= 5 || matches!(h[0], 6 | 7)),
                     "authentication or protocol"
                 );
+                // v0.4 capture: recheck the authenticated service on every new
+                // single-path connection, including after a relay restart.
+                if h[0] >= 6 {
+                    let mut label = [0; 64];
+                    rx.read_exact(&mut label).await?;
+                    ensure!(label == target_label(dest), "capture service changed");
+                    h[0] -= 6;
+                }
                 Ok::<_, anyhow::Error>((h[0], Link { c, tx, rx }))
             })
             .await??;
@@ -334,7 +349,19 @@ impl Connector {
         timeout(SETUP, async {
             let c = self.ep.connect(self.peer, "route.invalid")?.await?;
             let (mut tx, mut rx) = c.open_bi().await?;
-            tx.write_all(&[&[kind][..], &self.secret].concat()).await?;
+            if let (0 | 1, Ok(expected)) = (kind, std::env::var("MK_CAPTURE_TARGET")) {
+                tx.write_all(
+                    &[
+                        &[kind + 6][..],
+                        &self.secret,
+                        &target_label(expected.parse()?),
+                    ]
+                    .concat(),
+                )
+                .await?;
+            } else {
+                tx.write_all(&[&[kind][..], &self.secret].concat()).await?;
+            }
             let mut ack = [0];
             rx.read_exact(&mut ack).await?;
             ensure!(ack == [1], "no admission");
@@ -480,6 +507,17 @@ pub async fn client(
     }
     let tcp = TcpListener::bind(bind).await?;
     let udp = Arc::new(UdpSocket::bind(bind).await?);
+    if std::env::var_os("MK_LOG_COUNTERS").is_some() {
+        let counters = meter.clone();
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(Duration::from_secs(2)).await;
+                let mut report = counters.report();
+                report.as_object_mut().unwrap().remove("route");
+                eprintln!("{report}");
+            }
+        });
+    }
     let mut flows: HashMap<(SocketAddr, u32), mpsc::Sender<Vec<u8>>> = HashMap::new();
     let slots = Arc::new(Semaphore::new(32));
     let mut buf = [0; MAX + 1];

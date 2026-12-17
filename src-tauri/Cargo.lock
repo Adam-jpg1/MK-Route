@@ -1890,6 +1890,7 @@ dependencies = [
  "quinn",
  "rand 0.8.8",
  "rcgen",
+ "ring",
  "rusqlite",
  "serde",
  "serde_json",

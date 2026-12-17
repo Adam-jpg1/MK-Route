@@ -78,7 +78,7 @@ with TemporaryDirectory() as tmp,contextlib.ExitStack() as stack:
     edge=launch(keys[2],"forward",addr(42603),addr(42600))
     ingress=[relay(i) for i in range(2)]
     queues=[Queue(42601),Queue(42602)]
-    app=launch(keys[0],"adapter",addr(42604),addr(42611),"local-test-only",MK_ALTERNATE=addr(42612),MK_MODE="competitive")
+    app=launch(keys[0],"adapter",addr(42604),addr(42611),"local-test-only",MK_ALTERNATE=addr(42612),MK_MODE="competitive",MK_LOG_COUNTERS="1")
     time.sleep(.5)
     client=udp(0);client.connect((HOST,42604));client.settimeout(.1)
     received=[];bad=[]
@@ -112,6 +112,9 @@ with TemporaryDirectory() as tmp,contextlib.ExitStack() as stack:
         else:ingress[i]=relay(i)
         send_for(9)
         print("cycle",cycle+1,"sent",n,"received",len(received),"client/egress KiB, fds, CPU ticks",sample(app),sample(edge),flush=True)
+    snapshot=[json.loads(x) for x in trace.read_text().splitlines() if x.startswith("{") and '"paths":{' in x][-1]
+    print("live counters",{k:snapshot[k] for k in ["copies","rejoins","switches","errors","rejected"]})
+    assert snapshot["rejoins"] and snapshot["switches"] and snapshot["copies"]
     assert len(sources)==1 and not dupes and not bad,(sources,len(dupes),len(bad))
     assert len(received)>.60*n
     print("seconds",round(time.monotonic()-start,1),"one source",len(sources),"duplicates",len(dupes),"out of order",len(bad),"wire drops/duplicates",[(q.drops,q.copies) for q in queues])

@@ -1,5 +1,6 @@
 pub mod flow;
 pub mod owner;
+pub mod update;
 use anyhow::{ensure, Result};
 use chacha20poly1305::{
     aead::{Aead, KeyInit},

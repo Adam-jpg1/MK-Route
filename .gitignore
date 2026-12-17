@@ -9,3 +9,8 @@ src-tauri/icons/*
 !src-tauri/icons/icon.png
 *.der
 windows/WinDivert*
+windows/validation.log
+windows/checksums.json
+windows/mk-test-*/
+**/__pycache__/
+*.pyc

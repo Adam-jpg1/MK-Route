@@ -86,18 +86,36 @@ async function open(port) {
     WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: "--remote-debugging-port=" + port,
     WEBVIEW2_USER_DATA_FOLDER: join(home, "web"),
   });
+  let attempts = 0;
   const target = await until(async () => {
+    if (app.exitCode !== null)
+      throw Error("Desktop exited before navigation: " + app.exitCode);
+    attempts++;
     try {
-      return (
-        await (await fetch("http://127.0.0.1:" + port + "/json/list")).json()
-      ).find((t) => t.type === "page" && t.url.includes("tauri.localhost"));
-    } catch {
+      const pages = await (
+        await fetch("http://127.0.0.1:" + port + "/json/list")
+      ).json();
+      if (attempts % 20 === 0)
+        console.log(
+          "WebView2 discovery",
+          pages.map((x) => [x.type, x.url]),
+        );
+      return pages.find(
+        (t) =>
+          /^https?:\/\/tauri\.localhost(\/|$)/.test(t.url) &&
+          t.webSocketDebuggerUrl,
+      );
+    } catch (e) {
+      if (attempts % 30 === 0)
+        console.log("WebView2 discovery", e.message, e.cause?.code);
       return null;
     }
   }, "local WebView2");
+  console.log("Attached to installed WebView", target.type, target.url);
   ws = new WebSocket(target.webSocketDebuggerUrl);
   await once(ws, "open");
   await shows("Save & arm");
+  console.log("Installed app rendered");
 }
 async function end() {
   const done = once(app, "exit");
