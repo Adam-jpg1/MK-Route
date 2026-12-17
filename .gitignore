@@ -1,0 +1,9 @@
+target/
+node_modules/
+dist/
+*.db*
+*.key
+gen/
+src-tauri/icons/*
+!src-tauri/icons/icon.ico
+!src-tauri/icons/icon.png

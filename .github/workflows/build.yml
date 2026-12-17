@@ -1,0 +1,31 @@
+name: Verify and package
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  engine:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo test --locked
+      - run: bash smoke.sh
+      - run: cargo install cargo-audit --locked && cargo audit && cd src-tauri && cargo audit
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci
+      - run: npm run build
+      - run: npx tauri build --bundles nsis
+      - shell: bash
+        run: |
+          cp src-tauri/target/release/bundle/nsis/*.exe MKRoute-Setup.exe
+          cp src-tauri/target/release/mk-route-desktop.exe MKRoute.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MKRoute-lab-x64
+          path: MKRoute*.exe
+      - run: npm audit --audit-level=high

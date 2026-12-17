@@ -1,0 +1,15 @@
+{
+  "productName": "MK Route",
+  "version": "0.1.0",
+  "identifier": "com.mktweaks.route",
+  "build": { "frontendDist": "../dist" },
+  "app": {
+    "windows": [
+      { "title": "MK Route", "width": 1020, "height": 750, "minWidth": 800 }
+    ],
+    "security": {
+      "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost; style-src 'self' 'unsafe-inline'"
+    }
+  },
+  "bundle": { "active": true, "targets": ["nsis"], "icon": ["icons/icon.ico"] }
+}

@@ -1,0 +1,130 @@
+body {
+  background: #101114;
+  color: #f2f2f4;
+  font:
+    14px "Segoe UI",
+    sans-serif;
+  margin: 0 auto;
+  padding: 0 4%;
+  max-width: 1120px;
+}
+header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 72px;
+  font-size: 19px;
+  letter-spacing: 1px;
+}
+small {
+  margin-left: auto;
+  color: #969daa;
+  font: 12px monospace;
+}
+section,
+table,
+svg {
+  background: #181a1e;
+  border: 1px solid #303238;
+  border-radius: 12px;
+  width: 100%;
+  overflow: hidden;
+}
+section {
+  position: relative;
+  background:
+    radial-gradient(1px 1px at 70% 20%, #aacfff, transparent) 0 0/71px 43px,
+    radial-gradient(1px 1px, #fff, transparent) 0 0/99px 89px,
+    #090c13;
+}
+.hole,
+.planet {
+  position: absolute;
+  border-radius: 100%;
+}
+.hole {
+  right: 18%;
+  top: 18%;
+  width: 128px;
+  height: 128px;
+  background: black;
+  box-shadow:
+    0 0 5px 3px white,
+    0 0 28px 8px #177aff,
+    0 0 120px 25px #104abd;
+  transform: rotate(-17deg);
+}
+.hole:after {
+  content: "";
+  position: absolute;
+  inset: 42% -105%;
+  border-radius: 100%;
+  border-bottom: 5px solid white;
+  box-shadow:
+    0 6px 10px #279aff,
+    0 9px 26px #2186ff;
+}
+.planet {
+  right: 5%;
+  top: 63%;
+  width: 44px;
+  height: 44px;
+  background: radial-gradient(
+    circle at 88% 82%,
+    #040813 47%,
+    #275aa2 70%,
+    white
+  );
+}
+article {
+  position: relative;
+  padding: 26px 32px;
+  color: #bac3d3;
+}
+span {
+  color: #489aff;
+}
+article span {
+  font: bold 12px monospace;
+}
+h1 {
+  font-size: 32px;
+  margin: 12px 0;
+  color: white;
+}
+button {
+  background: #24262a;
+  color: white;
+  border: none;
+  border-radius: 7px;
+  padding: 12px 18px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: opacity 0.14s;
+  margin: 3px;
+}
+article button {
+  background: #1265ed;
+  margin: 4px 0 0;
+}
+button:hover,
+button:disabled {
+  opacity: 0.7;
+}
+table {
+  text-align: left;
+  padding: 10px;
+}
+td,
+th {
+  padding: 8px;
+  text-transform: capitalize;
+  font-variant-numeric: tabular-nums;
+}
+th,
+p {
+  color: #aab4c4;
+}
+svg {
+  background: repeating-linear-gradient(#181a1e, #181a1e 24px, #272a30 25px);
+}
