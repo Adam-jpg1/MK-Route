@@ -7,7 +7,11 @@ permissions:
   contents: read
 jobs:
   helper:
-    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
@@ -22,9 +26,16 @@ jobs:
           call windows\compile.cmd
       - run: cargo build --release --locked
       - run: Copy-Item target/release/mk-route.exe windows/
+      - shell: pwsh
+        run: |
+          $hashes=@{}
+          foreach ($f in 'MKCapture.exe','mk-route.exe','test.py','components.ps1') {
+            $hashes[$f]=(Get-FileHash "windows/$f").Hash
+          }
+          $hashes | ConvertTo-Json | Set-Content windows/checksums.json
       - uses: actions/upload-artifact@v4
         with:
-          name: MKRoute-integration
+          name: MKRoute-integration-${{ matrix.os }}
           path: |
             windows/MKCapture.exe
             windows/mk-route.exe
@@ -32,9 +43,17 @@ jobs:
             windows/components.ps1
             windows/test.ps1
             windows/install.ps1
+            windows/verify.ps1
+            windows/checksums.json
+            windows/Validate.cmd
       - run: ./windows/test.ps1
       - run: ./windows/install.ps1
         id: install
       - run: python windows/test.py --supervisor
       - run: ./windows/install.ps1 -Remove
         if: always() && steps.install.outcome == 'success'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Evidence-${{ matrix.os }}
+          path: windows/validation.log

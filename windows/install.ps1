@@ -9,6 +9,7 @@ if ($Remove) {
   [IO.Directory]::Delete($dir)
   return
 }
+& "$PSScriptRoot/verify.ps1"
 & "$PSScriptRoot/components.ps1"
 New-Item -Type Directory -Path $dir
 foreach ($f in $files) { Copy-Item -LiteralPath (Join-Path $PSScriptRoot $f) -Destination $dir }

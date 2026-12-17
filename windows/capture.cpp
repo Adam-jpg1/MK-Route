@@ -29,7 +29,7 @@ struct Identity {
 wstring selected;
 SOCKADDR_INET dest{}, localIP{};
 USHORT service, proxy;
-HANDLE divert;
+HANDLE divert, readable;
 sockaddr_in adapter{};
 atomic<unsigned> packets{}, returned{}, bypass{}, rejected{};
 bool loopback;
@@ -106,14 +106,18 @@ map<USHORT,Identity> streams;
 void replies(){
     Packet packet;
     while(true){
-        Sleep(1);
+        // A shared event coalesces notifications. Drain ready sockets in bounded bursts.
+        WaitForSingleObject(readable,500);
         lock_guard<mutex> lock(guard);
         for(auto it=flows.begin();it!=flows.end();){
             auto& f=it->second;
             if(GetTickCount64()-f.last>30000){closesocket(f.sock);it=flows.erase(it);continue;}
             auto n=f.header.size();
+            for(int burst=0;burst<16;burst++){
             int k=recv(f.sock,(char*)packet.data.data()+n,1101,0);
-            if(k>=0 && k<=1100 && owner(it->first,false)==f.id){
+            if(k<0)break;
+            if(burst==15)SetEvent(readable);
+            if(k<=1100 && owner(it->first,false)==f.id){
                 memcpy(packet.data.data(),f.header.data(),n);
                 packet.len=UINT(n+k);packet.addr=f.addr;
                 if(ipv6){
@@ -127,6 +131,7 @@ void replies(){
                 swap(u->SrcPort,u->DstPort);u->Length=htons(USHORT(8+k));
                 packet.send(true);returned++;
             }
+            }
             ++it;
         }
     }
@@ -138,8 +143,8 @@ void udp(USHORT port,Identity id,Packet& p,void* payload,UINT size){
     if(it!=flows.end() && !(it->second.id==id)){closesocket(it->second.sock);flows.erase(it);it=flows.end();}
     if(it==flows.end()){
         if(flows.size()>=32){rejected++;return;}
-        SOCKET s=socket(AF_INET,SOCK_DGRAM,0);u_long on=1;
-        if(connect(s,(sockaddr*)&adapter,sizeof(adapter)) || ioctlsocket(s,FIONBIO,&on)){closesocket(s);rejected++;return;}
+        SOCKET s=socket(AF_INET,SOCK_DGRAM,0);
+        if(connect(s,(sockaddr*)&adapter,sizeof(adapter)) || WSAEventSelect(s,readable,FD_READ)){closesocket(s);rejected++;return;}
         it=flows.emplace(port,Datagram{id,s,{p.data.begin(),p.data.begin()+p.len-size},p.addr,0}).first;
     }
     it->second.last=GetTickCount64();
@@ -148,6 +153,11 @@ void udp(USHORT port,Identity id,Packet& p,void* payload,UINT size){
 atomic<int> connections{};
 void bridge(SOCKET a){
     SOCKET b=socket(AF_INET,SOCK_STREAM,0);
+    DWORD timeout=30000;
+    for(auto sock:{a,b}){
+        setsockopt(sock,SOL_SOCKET,SO_RCVTIMEO,(char*)&timeout,sizeof(timeout));
+        setsockopt(sock,SOL_SOCKET,SO_SNDTIMEO,(char*)&timeout,sizeof(timeout));
+    }
     if(!connect(b,(sockaddr*)&adapter,sizeof(adapter))){
         auto pump=[](SOCKET x,SOCKET y){
             char buf[16384];int n;
@@ -174,7 +184,7 @@ void acceptLoop(SOCKET listener){
         }
         if(!ok || connections>=32){closesocket(s);continue;}
         connections++;
-        DWORD idle=30000;setsockopt(s,SOL_SOCKET,SO_RCVTIMEO,(char*)&idle,sizeof(idle));
+
         thread(bridge,s).detach();
     }
 }
@@ -196,7 +206,16 @@ void capture(){
         }
         USHORT port=t?t->SrcPort:u->SrcPort;
         auto id=owner(port,t!=nullptr);
-        if(!id.pid){p.send(false);bypass++;continue;}
+        if(!id.pid){
+            // Never pass formerly translated TCP payload directly to the server
+            // if its owner disappears during close or a table lookup fails.
+            if(t){
+                lock_guard<mutex> lock(guard);
+                if(t->Syn&&!t->Ack) streams.erase(port);
+                else if(streams.count(port)){rejected++;continue;}
+            }
+            p.send(false);bypass++;continue;
+        }
         if(u){udp(port,id,p,data,len);continue;}
         lock_guard<mutex> lock(guard);
         if(t->Syn && !t->Ack){
@@ -220,6 +239,7 @@ int wmain(int argc,wchar_t** argv){
     addressLength=ipv6?16:4;
     dest.si_family=ipv6?AF_INET6:AF_INET;
     int port=_wtoi(argv[3]);
+    if(selected.empty() || selected.find_first_of(L"\n\r\"")!=wstring::npos)return 2;
     if(port<=0||port>65535||port==41402||InetPtonW(dest.si_family,argv[2],ip(dest))!=1)return 2;
     service=dest.Ipv4.sin_port=htons(USHORT(port));
     adapter.sin_family=AF_INET;adapter.sin_addr.s_addr=htonl(INADDR_LOOPBACK);adapter.sin_port=htons(41402);
@@ -242,6 +262,13 @@ int wmain(int argc,wchar_t** argv){
     sprintf_s(filter,"outbound and %s.DstAddr == %s and (udp.DstPort == %d or tcp.DstPort == %d or tcp.SrcPort == %d)",ipv6?"ipv6":"ip",addr,port,port,ntohs(proxy));
     divert=WinDivertOpen(filter,WINDIVERT_LAYER_NETWORK,0,0);
     if(divert==INVALID_HANDLE_VALUE){fprintf(stderr,"WinDivert open failed %lu\n",GetLastError());return 5;}
+    UINT64 major=0,minor=0;
+    if(!WinDivertGetParam(divert,WINDIVERT_PARAM_VERSION_MAJOR,&major) ||
+       !WinDivertGetParam(divert,WINDIVERT_PARAM_VERSION_MINOR,&minor) ||
+       major!=2 || minor!=2)return 6;
+    printf("Live WinDivert NETWORK handle %llu.%llu\n",major,minor);
+    readable=CreateEventW(nullptr,FALSE,FALSE,nullptr);
+    if(!readable)return 8;
     thread(replies).detach();thread(acceptLoop,listener).detach();thread(capture).detach();
     wstring readyName=wstring(argv[5])+L"-ready";
     HANDLE ready=OpenEventW(EVENT_MODIFY_STATE,FALSE,readyName.c_str());

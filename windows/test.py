@@ -1,5 +1,5 @@
 """Run as administrator on an isolated Windows test PC. No route or firewall changes."""
-import os,sys,ctypes as ct,socket,subprocess as sp,threading,time,contextlib,tempfile,uuid
+import json,os,sys,ctypes as ct,socket,subprocess as sp,threading,time,contextlib,tempfile,uuid
 from pathlib import Path
 here=Path(__file__).resolve().parent
 binary=here/'mk-route.exe'
@@ -35,6 +35,11 @@ def request(tcp,redirect):
         nonce=os.urandom(32)
         s.sendall(nonce)
         data=s.recv(2000)
+        if tcp:
+            while len(data)<len(nonce)+len(data.split(b":",1)[0])+1:
+                more=s.recv(2000)
+                assert more
+                data+=more
         received,body=data.split(b":",1)
         print("TCP" if tcp else "UDP","client port",port,"destination observed",int(received),flush=True)
         assert body==nonce and (port!=int(received))==redirect
@@ -57,7 +62,11 @@ with tempfile.TemporaryDirectory() as d,contextlib.ExitStack() as stack:
         assert p.poll() is None,(args[0],p.poll())
         return p
     relay=launch(binary,"forward",via,service)
-    sp.run([binary,"health",via],cwd=d,check=True)
+    def counters():
+        value=json.loads(sp.check_output([binary,"health",via],cwd=d))
+        print("authenticated relay",value,flush=True)
+        return value
+    baseline=counters()
     engine=launch(binary,"adapter","127.0.0.1:41402",via,helper)
     request(False,False)
     request(True,False)
@@ -101,7 +110,19 @@ with tempfile.TemporaryDirectory() as d,contextlib.ExitStack() as stack:
         except TimeoutError:pass
         else:raise AssertionError("MTU limit")
     time.sleep(4)
-    sp.run([binary,"health",via],cwd=d,check=True)
+    after=counters()
+    assert after["udp"]-baseline["udp"]==4 and after["units"]-after["udp"]>=2
+    assert after["bytes"]-baseline["bytes"]>=2328 and after["errors"]==0
+    # Closing only the relay must not block an independent direct socket.
+    relay.kill();relay.wait()
+    with socket.socket(family,socket.SOCK_DGRAM) as orphan:
+        orphan.settimeout(.4)
+        orphan.sendto(b"down",dest)
+        try:orphan.recv(2000)
+        except TimeoutError:pass
+        else:raise AssertionError("unexpected bypass on relay outage")
+    relay=launch(binary,"forward",via,service)
+    request(False,True)
     kernel.SetEvent(stop)
     assert cap.wait(timeout=5)==0
     request(False,False)
@@ -111,4 +132,13 @@ with tempfile.TemporaryDirectory() as d,contextlib.ExitStack() as stack:
     request(False,True)
     cap.kill();cap.wait();time.sleep(.5)
     request(False,False)
+    for cycle in range(3):
+        kernel.ResetEvent(stop)
+        cap=launch(helper,sys.executable,ip,"41601",str(os.getpid()),name)
+        request(False,True)
+        request(True,True)
+        kernel.SetEvent(stop)
+        assert cap.wait(timeout=5)==0
+        request(False,False)
+        request(True,False)
     print("transparent test passed")
