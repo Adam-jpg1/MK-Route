@@ -1,3 +1,17 @@
+# Private engineering beta f4a25e8
+
+[Download the combined private kit](https://github.com/Adam-jpg1/MK-Route/actions/runs/50149443913/artifacts/17160419024) · [Build and checksums](https://github.com/Adam-jpg1/MK-Route/actions/runs/50149443913) · [Windows capture evidence](https://github.com/Adam-jpg1/MK-Route/actions/runs/50149443969)
+
+The uploaded archive SHA-256 is `6b6f79ebc1f49c4372504bcf8da4df31ae7423910010568e3d24b10b68c5169f`. GitHub artifacts expire. Verify the trusted run before extracting. This unsigned private build has no public release approval. See [setup, troubleshooting and privacy](START-HERE.md).
+
+All five build jobs and both capture jobs passed. The stock installer completed three install, launch and uninstall cycles. A separate automation build completed three cycles, including a desktop run with relay checks, saved activation, crash recovery, restart and profile removal. The kit includes only the stock build. The helper used live WinDivert on Windows Server 2022 and 2025, with five clean activation cycles per address family, crash and removal tests. Thirteen Rust tests passed, both Cargo audits passed, and npm reported zero vulnerabilities. [Security findings](SECURITY-REVIEW.md) remain applicable.
+
+The [controlled transport report and raw data](benchmarks/OBSERVATIONS.md) cover the comparable 30-failure trials and additional seeded faults. Continuous delivery and request-response tests use different sampling. The hosted stop-and-wait test recorded 266 ms to the first successful reply. The continuous test recorded 147 ms median and 219 ms p95. Healthy hosted p95 loopback RTTs were 0.130 ms direct, 0.383 ms single relay and 0.410 ms with a standby path. These measurements exclude Windows interception. [Load tests](benchmarks/load.md) expose substantial scheduling shortfall and loss at high concurrency. [Synthetic policies](benchmarks/REPORT.md) do not establish competitor performance.
+
+The latest report supplements the earlier results below. No external infrastructure, Windows client hardware or live games were used. Require individual credentials, full destination support, protected signing and updates, physical Windows 10/11 verification, real WAN capacity tests and authorized game trials before reconsidering distribution.
+
+---
+
 # Private validation report for 03dbc82
 
 The [packaging workflow](https://github.com/Adam-jpg1/MK-Route/actions/runs/50000453109) and [capture workflow](https://github.com/Adam-jpg1/MK-Route/actions/runs/50000452968) passed all six jobs. The unsigned [desktop package](https://github.com/Adam-jpg1/MK-Route/actions/runs/50000453109/artifacts/17090738177) and [capture kit](https://github.com/Adam-jpg1/MK-Route/actions/runs/50000452968/artifacts/17090677430) are temporary GitHub Actions artifacts.

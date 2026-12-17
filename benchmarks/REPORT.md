@@ -1,5 +1,7 @@
 # Private beta benchmark notes
 
+[Live recovery results and raw samples](OBSERVATIONS.md)
+
 These are measurements of local software and a separate model of routing decisions. There are no commercial measurements. Do not infer an advantage over ExitLag from these tests.
 
 ## Live transport and recovery
