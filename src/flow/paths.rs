@@ -97,10 +97,23 @@ async fn exit_socket(dest: SocketAddr, mut rx: mpsc::Receiver<Msg>, m: M) -> Res
         }
     }
 }
-pub(super) async fn accept(mut l: Link, reg: Registry, dest: SocketAddr, m: M) -> Result<()> {
+pub(super) async fn accept(
+    mut l: Link,
+    reg: Registry,
+    dest: SocketAddr,
+    m: M,
+    scope: Option<[u8; 32]>,
+) -> Result<()> {
     let _a = Active::new(&m);
     let mut id = [0; 16];
     timeout(SETUP, l.rx.read_exact(&mut id)).await??;
+    // The same ticket can traverse two approved ingress nodes. Other
+    // customers cannot join a flow by choosing the same client session ID.
+    if let Some(key) = scope {
+        use ring::hmac;
+        let mac = hmac::sign(&hmac::Key::new(hmac::HMAC_SHA256, &key), &id);
+        id.copy_from_slice(&mac.as_ref()[..16]);
+    }
     if let Some(next) = std::env::var_os("MK_NEXT") {
         let peer = next.to_string_lossy().parse::<SocketAddr>()?;
         ensure!(
@@ -277,11 +290,12 @@ pub(super) async fn run(
         String,
         crate::owner::Identity,
     ),
+    mode: String,
     m: M,
 ) -> Result<()> {
     let (addr, mut rx, path, pid) = local;
     let id = rand::random::<Id>();
-    let mode = std::env::var("MK_MODE").unwrap_or_default();
+
     let mut links: [Option<Connection>; 2] = [None, None];
     let mut q = [Quality::default(), Quality::default()];
     let mut tasks = tokio::task::JoinSet::new();
@@ -519,4 +533,24 @@ fn recovery_deadline_respects_measured_rtt() {
     assert_eq!(p.timing().0.as_millis(), 260);
     p.push(Some(1000.));
     assert_eq!(p.timing().1.as_millis(), 750);
+}
+
+#[test]
+fn profiles_have_distinct_costs_and_redundancy() {
+    let mut p = Quality::default();
+    let mut standby = Quality::default();
+    for v in [20., 21., 22., 90., 24.] {
+        p.push(Some(v));
+        standby.push(Some(25.));
+    }
+    p.push(None);
+    assert!(p.score("latency") < p.score("automatic"));
+    assert!(p.score("automatic") < p.score("competitive"));
+    assert!(p.score("competitive") < p.score("stability"));
+    for mode in ["automatic", "latency", "manual"] {
+        assert!(!duplicate(mode, 10, &p, &standby));
+    }
+    for mode in ["competitive", "stability"] {
+        assert!(duplicate(mode, 10, &p, &standby));
+    }
 }

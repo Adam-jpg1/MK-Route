@@ -18,9 +18,13 @@ def health(data, target):
     ms = data.get("setup_ms")
     if type(ms) not in (int, float) or not 0 <= ms <= 13000 or not math.isfinite(ms):
         return {"available": False, "reason": "timing"}
-    ok = data.get("available") is True and data["active"] < 24
+    used = data.get("data_slots_used", data["active"])
+    limit = data.get("data_slots_limit", 30)
+    if type(used) is not int or type(limit) is not int or not 0 <= used <= limit <= 30:
+        return {"available": False, "reason": "capacity"}
+    ok = used < min(24,limit) and data.get("available") is True and data["active"] < 24
     return {**{k: data[k] for k in COUNTERS}, "setup_ms": round(ms, 2),
-            "available": ok, "reason": "ready" if ok else "withdrawn"}
+            "slots": used, "available": ok, "reason": "ready" if ok else "withdrawn"}
 
 
 def snapshot(nodes, reports, now, previous=None):
@@ -70,12 +74,31 @@ def dashboard(nodes, pair, report, now):
     if not 0 <= now - report["timestamp"] <= TTL:
         print("Stale registry. Check the operator polling process and clock.")
         return False
-    print(f"{'Node':12} {'State':12} {'Flows':>7} {'Payload B':>14} {'Payload b/s':>13} "
+    print(f"{'Node':12} {'State':12} {'Slots':>7} {'CPU%':>7} {'RAM%':>7} {'Payload B':>14} {'Payload b/s':>13} "
           f"{'Errors':>8} {'Rejected':>9} {'Setup ms':>10}")
     for name in nodes:
         data = report["regional"][name]
-        print(f"{name:12} {data['reason']:12} {data.get('active','-'):>7} "
+        print(f"{name:12} {data['reason']:12} {data.get('slots','-'):>7} {data.get('cpu_pct','-'):>7} {data.get('memory_pct','-'):>7} "
               f"{data.get('bytes','-'):>14} {data.get('payload_bps','-'):>13} "
               f"{data.get('errors','-'):>8} {data.get('rejected','-'):>9} "
               f"{data.get('setup_ms','-'):>10}")
     return bool(ready)
+
+
+def pressure(data, sample):
+    """Read one Docker stats sample for the 1 CPU / 256 MiB private relay."""
+    def percent(field):
+        raw = sample[field]
+        if not isinstance(raw, str) or not raw.endswith("%"):
+            raise ValueError("missing percentage")
+        value = float(raw[:-1])
+        if not 0 <= value <= 10000:
+            raise ValueError("invalid percentage")
+        return value
+
+    cpu = percent("CPUPerc")
+    memory = percent("MemPerc")
+    data.update(cpu_pct=cpu, memory_pct=memory)
+    if cpu >= 85 or memory >= 80:
+        data.update(available=False, reason="pressure")
+    return data

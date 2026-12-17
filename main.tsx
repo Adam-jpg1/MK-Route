@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { invoke } from "@tauri-apps/api/core";
 import "./style.css";
+import Access from "./Access";
 type Run = {
   time: number;
   candidate: boolean;
@@ -47,7 +48,7 @@ type RelayCheck = {
 };
 const basename = (s: string) => s.split(/[\\/]/).pop() || s;
 const gameImage =
-  /^(FortniteClient-Win64-Shipping|cs2|r5apex|RocketLeague|Overwatch|TslGame|GTA5|cod|VALORANT-Win64-Shipping)\.exe$/i;
+  /^(FortniteClient-Win64-Shipping|cs2|r5apex|RocketLeague|Overwatch|TslGame|GTA5(?:_Enhanced)?|cod|VALORANT-Win64-Shipping|League of Legends|RainbowSix(?:_DX11|_Vulkan)?|Marvel(?:Rivals)?-Win64-Shipping|RobloxPlayerBeta|Minecraft\.Windows|EscapeFromTarkov|bf(?:1|4|5|6|v|2042))\.exe$/i;
 function Adapter() {
   const [checking, checkingRelay] = useState(false);
   const [relay, recordRelay] = useState<RelayCheck | null>(null);
@@ -65,6 +66,19 @@ function Adapter() {
       checkingRelay(false);
     }
   }
+  const [mode, pickMode] = useState(() => {
+    try {
+      const stored = localStorage.getItem("mode");
+      if (
+        stored &&
+        ["automatic", "latency", "competitive", "stability", "manual"].includes(
+          stored,
+        )
+      )
+        return stored;
+    } catch {}
+    return "";
+  });
   const [pending, wait] = useState(false);
   const [apps, list] = useState<string[]>([]),
     [children, related] = useState<string[]>([]),
@@ -134,7 +148,11 @@ function Adapter() {
     wait(true);
     notify("");
     try {
-      await invoke("adapter", { path: live ? "" : selected, capture });
+      await invoke("adapter", {
+        path: live ? "" : selected,
+        capture,
+        mode: mode || null,
+      });
       if (!live) {
         choose(selected);
         remember([...new Set([selected, ...profiles])].slice(0, 32));
@@ -175,6 +193,34 @@ function Adapter() {
           {checked}
         </div>
       </div>
+      <label className="mode">
+        Routing preference
+        <select
+          aria-label="Routing preference"
+          value={mode}
+          disabled={pending || !!live}
+          onChange={(e) => {
+            pickMode(e.target.value);
+            try {
+              localStorage.setItem("mode", e.target.value);
+            } catch {
+              notify("Preference applies until the app closes.");
+            }
+          }}
+        >
+          <option value="">Operator default</option>
+          <option value="automatic">Automatic</option>
+          <option value="latency">Lowest latency</option>
+          <option value="competitive">Competitive</option>
+          <option value="stability">Maximum stability</option>
+          <option value="manual">Manual · primary only</option>
+        </select>
+        <span>
+          {mode === "manual"
+            ? "Uses the configured primary relay."
+            : "Adaptive preferences require two configured UDP paths."}
+        </span>
+      </label>
       <label>
         <input
           type="checkbox"
@@ -270,6 +316,12 @@ function Adapter() {
           </option>
         ))}
       </datalist>
+      {/^(java|javaw)\.exe$/i.test(basename(path)) && (
+        <p role="alert">
+          Shared Java runtimes can include unrelated applications. Select an
+          isolated executable before using capture.
+        </p>
+      )}
       <button onClick={refresh}>Refresh</button>
       <button
         disabled={!!live || pending || !path}
@@ -499,4 +551,8 @@ function App() {
     </>
   );
 }
-createRoot(document.getElementById("root")!).render(<App />);
+createRoot(document.getElementById("root")!).render(
+  <Access>
+    <App />
+  </Access>,
+);

@@ -1,10 +1,10 @@
-# MK Route 0.4 · private integration guide
+# MK Route 0.5 RC · private integration guide
 
 **Status:** controlled engineering tests only. No real game is approved. No ads, payments or public proxy. The optional capture module is separate from the desktop installer until signing, compatibility and physical testing are complete.
 
 ## Verify on Windows x64
 
-1. On a disposable Windows 10 or 11 test PC close games and other packet-capture tools. Use the **MKRoute-integration** artifact from the same revision as the **MKRoute-0.4-dev-x64** application. Extract into a new private folder. Review the unsigned helper and scripts before granting administrator rights. Do not use a shared or untrusted writable folder.
+1. On a disposable Windows 10 or 11 test PC close games and other packet-capture tools. Use the **MKRoute-integration** artifact from the same revision as the **MKRoute-0.5-RC-x64** application. Extract into a new private folder. Review the unsigned helper and scripts before granting administrator rights. Do not use a shared or untrusted writable folder.
 2. Double-click **Validate.cmd** and review the UAC request. Check validation.log afterwards. Alternatively, in an elevated PowerShell window in the integration folder run the following single command. It downloads the pinned official WinDivert package and portable test interpreter, verifies SHA-256 digests and checks the driver signature. It requires internet access for these downloads. No local Python, game, proxy setting or rented VPS is required.
 
 ```powershell

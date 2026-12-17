@@ -1,0 +1,34 @@
+[Unit]
+Description=Refresh MK Route ingress %i authorizations
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=mkroute-sync
+Group=65532
+EnvironmentFile=/etc/mk-route/%i.env
+Environment=MK_RELAY_ID=%i
+Environment=MK_GRANTS=/var/lib/mk-route/%i/authorization/grants.json
+Environment=MK_USAGE=/var/lib/mk-route/%i/metrics/usage.json
+LoadCredential=relay-token:/etc/mk-route/%i.token
+Environment=RELAY_TOKEN_FILE=%d/relay-token
+ExecStart=/usr/bin/python3 -EBs /opt/mk-route-control/sync.py
+Restart=on-failure
+RestartSec=10
+UMask=0027
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+CapabilityBoundingSet=
+ReadWritePaths=/var/lib/mk-route/%i/authorization
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+TimeoutStopSec=10
+
+[Install]
+WantedBy=multi-user.target

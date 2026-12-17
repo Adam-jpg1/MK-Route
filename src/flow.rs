@@ -1,6 +1,8 @@
 //! Explicit loopback adapter. No interface, DNS or default route changes.
+mod grants;
 mod paths;
 use anyhow::{ensure, Result};
+pub use grants::set_ticket;
 use quinn::{rustls, Connection, Endpoint, RecvStream, SendStream};
 use std::{
     collections::HashMap,
@@ -245,6 +247,7 @@ pub async fn server(bind: SocketAddr, dest: SocketAddr) -> Result<()> {
     );
     ensure!(bind != dest, "relay cannot forward to itself");
     let secret = token()?;
+    let access = grants::Access::configured()?;
     let mut cfg = quinn::ServerConfig::with_single_cert(
         vec![read("relay.der")?.into()],
         rustls::pki_types::PrivatePkcs8KeyDer::from(read("server.key")?).into(),
@@ -291,21 +294,33 @@ pub async fn server(bind: SocketAddr, dest: SocketAddr) -> Result<()> {
             i.refuse();
             continue;
         };
+        let access = access.clone();
         let sources = sources.clone();
         let data_slots = data_slots.clone();
         let reg = registry.clone();
         let m = meter.clone();
         spawn(m.clone(), async move {
             let _permit = permit;
-            let (kind, mut l) = timeout(SETUP, async {
+            let (kind, mut l, lease) = timeout(SETUP, async {
                 let c = i.await?;
                 let (tx, mut rx) = c.accept_bi().await?;
                 let mut h = [0; 33];
                 rx.read_exact(&mut h).await?;
-                ensure!(
-                    bool::from(secret.ct_eq(&h[1..])) && (h[0] <= 5 || matches!(h[0], 6 | 7)),
-                    "authentication or protocol"
-                );
+                let licensed = h[0] & 128 != 0;
+                h[0] &= 127;
+                ensure!(h[0] <= 7, "unknown protocol");
+                let lease = if licensed {
+                    access
+                        .as_ref()
+                        .ok_or_else(|| anyhow::anyhow!("unconfigured ingress"))?
+                        .authorize(&c, h[0], &h[1..])?
+                } else {
+                    ensure!(
+                        (access.is_none() || h[0] == 5) && bool::from(secret.ct_eq(&h[1..])),
+                        "access denied"
+                    );
+                    None
+                };
                 // v0.4 capture: recheck the authenticated service on every new
                 // single-path connection, including after a relay restart.
                 if h[0] >= 6 {
@@ -314,7 +329,7 @@ pub async fn server(bind: SocketAddr, dest: SocketAddr) -> Result<()> {
                     ensure!(label == target_label(dest), "capture service changed");
                     h[0] -= 6;
                 }
-                Ok::<_, anyhow::Error>((h[0], Link { c, tx, rx }))
+                Ok::<_, anyhow::Error>((h[0], Link { c, tx, rx }, lease))
             })
             .await??;
             drop(handshake);
@@ -323,7 +338,10 @@ pub async fn server(bind: SocketAddr, dest: SocketAddr) -> Result<()> {
                 let mut info = m.report();
                 info["target"] = dest.to_string().into();
                 let used = DATA_SLOTS - data_slots.available_permits();
-                info["available"] = (used < 24 && m.active.load(Relaxed) < 24).into();
+                let ready = access.as_ref().is_none_or(grants::Access::ready);
+                info["grants_ready"] = ready.into();
+                info["licensed"] = access.is_some().into();
+                info["available"] = (ready && used < 24 && m.active.load(Relaxed) < 24).into();
                 info["data_slots_used"] = used.into();
                 info["data_slots_limit"] = DATA_SLOTS.into();
                 l.tx.write_all(info.to_string().as_bytes()).await?;
@@ -350,35 +368,39 @@ pub async fn server(bind: SocketAddr, dest: SocketAddr) -> Result<()> {
                 m.rejected.fetch_add(1, Relaxed);
                 anyhow::bail!("relay flow limit")
             };
-            if kind == 3 {
-                l.tx.write_all(&[1]).await?;
-                return paths::accept(l, reg, dest, m).await;
-            }
-            if kind == 1 {
-                let tcp = timeout(SETUP, TcpStream::connect(dest)).await??;
-                l.tx.write_all(&[1]).await?;
-                stream(tcp, l, m).await
-            } else {
-                let source = if bind.ip().is_loopback()
-                    && dest.ip().is_loopback()
-                    && bind.is_ipv4() == dest.is_ipv4()
-                {
-                    SocketAddr::new(bind.ip(), 0)
-                } else {
-                    any(dest)
-                };
-                let s = UdpSocket::bind(source).await?;
-                s.connect(dest).await?;
-                l.tx.write_all(&[1]).await?;
-                if kind == 2 {
-                    ensure!(m.active.load(Relaxed) < 24, "relay busy");
-                    let mut a = [0; 64];
-                    let label = dest.to_string();
-                    a[..label.len()].copy_from_slice(label.as_bytes());
-                    l.tx.write_all(&a).await?;
+            let scope = lease.as_ref().map(grants::Lease::scope);
+            let forwarding = async move {
+                if kind == 3 {
+                    l.tx.write_all(&[1]).await?;
+                    return paths::accept(l, reg, dest, m, scope).await;
                 }
-                datagrams(l, Arc::new(s), None, m).await
-            }
+                if kind == 1 {
+                    let tcp = timeout(SETUP, TcpStream::connect(dest)).await??;
+                    l.tx.write_all(&[1]).await?;
+                    stream(tcp, l, m).await
+                } else {
+                    let source = if bind.ip().is_loopback()
+                        && dest.ip().is_loopback()
+                        && bind.is_ipv4() == dest.is_ipv4()
+                    {
+                        SocketAddr::new(bind.ip(), 0)
+                    } else {
+                        any(dest)
+                    };
+                    let s = UdpSocket::bind(source).await?;
+                    s.connect(dest).await?;
+                    l.tx.write_all(&[1]).await?;
+                    if kind == 2 {
+                        ensure!(m.active.load(Relaxed) < 24, "relay busy");
+                        let mut a = [0; 64];
+                        let label = dest.to_string();
+                        a[..label.len()].copy_from_slice(label.as_bytes());
+                        l.tx.write_all(&a).await?;
+                    }
+                    datagrams(l, Arc::new(s), None, m).await
+                }
+            };
+            tokio::select! {biased; ended=grants::enforce(lease)=>ended, result=forwarding=>result}
         });
     }
     Ok(())
@@ -388,7 +410,7 @@ struct Connector {
     pinned: Option<SocketAddr>,
     ep: Endpoint,
     peer: SocketAddr,
-    secret: [u8; 32],
+    secret: Option<[u8; 32]>,
 }
 impl Connector {
     fn new(peer: SocketAddr) -> Result<Self> {
@@ -412,20 +434,39 @@ impl Connector {
             ep,
             pinned: None,
             peer,
-            secret: file("client.key")?
-                .try_into()
-                .map_err(|_| anyhow::anyhow!("invalid key"))?,
+            secret: if dir != "upstream" && grants::current()?.is_some() {
+                None
+            } else {
+                Some(
+                    file("client.key")?
+                        .try_into()
+                        .map_err(|_| anyhow::anyhow!("invalid key"))?,
+                )
+            },
         })
     }
     async fn connect(&self, kind: u8) -> Result<Link> {
         timeout(SETUP, async {
             let c = self.ep.connect(self.peer, "route.invalid")?.await?;
             let (mut tx, mut rx) = c.open_bi().await?;
-            if let (0 | 1, Some(expected)) = (kind, self.pinned) {
-                tx.write_all(&[&[kind + 6][..], &self.secret, &target_label(expected)].concat())
-                    .await?;
+            let wire = if kind <= 1 && self.pinned.is_some() {
+                kind + 6
             } else {
-                tx.write_all(&[&[kind][..], &self.secret].concat()).await?;
+                kind
+            };
+            let (opcode, auth) = match self.secret {
+                None => {
+                    let key = grants::current()?.ok_or_else(|| anyhow::anyhow!("signed out"))?;
+                    (wire | 128, grants::proof(&c, wire, &key)?)
+                }
+                Some(k) if std::env::var_os("MK_TICKET_MODE").is_some() => {
+                    (wire | 128, grants::proof(&c, wire, &k)?)
+                }
+                Some(k) => (wire, k),
+            };
+            tx.write_all(&[&[opcode][..], &auth].concat()).await?;
+            if wire >= 6 {
+                tx.write_all(&target_label(self.pinned.unwrap())).await?;
             }
             let mut ack = [0];
             rx.read_exact(&mut ack).await?;
@@ -557,6 +598,26 @@ pub async fn client(
     meter: M,
     ready: std::sync::mpsc::Sender<Option<SocketAddr>>,
 ) -> Result<()> {
+    client_mode(bind, peer, path, meter, ready, None).await
+}
+pub async fn client_mode(
+    bind: SocketAddr,
+    peer: SocketAddr,
+    path: String,
+    meter: M,
+    ready: std::sync::mpsc::Sender<Option<SocketAddr>>,
+    requested: Option<String>,
+) -> Result<()> {
+    let mode = requested
+        .or_else(|| std::env::var("MK_MODE").ok())
+        .unwrap_or_else(|| "automatic".into());
+    ensure!(
+        matches!(
+            mode.as_str(),
+            "automatic" | "latency" | "competitive" | "stability" | "manual"
+        ),
+        "unknown mode"
+    );
     ensure!(
         bind.ip() == std::net::Ipv4Addr::LOCALHOST && bind.port() > 0,
         "use IPv4 loopback"
@@ -570,6 +631,7 @@ pub async fn client(
     let mut con = Connector::new(peer)?;
     let mut alternate = std::env::var("MK_ALTERNATE")
         .ok()
+        .filter(|_| mode != "manual")
         .map(|a| -> Result<_> {
             let addr: SocketAddr = a.parse()?;
             ensure!(
@@ -671,6 +733,7 @@ pub async fn client(
             format!("Manual relay {peer} • no improvement assumed")
         }
     };
+    meter.route.lock().unwrap().push_str(&format!(" • {mode}"));
     if let Some(endpoint) = selected {
         meter
             .route
@@ -703,8 +766,8 @@ pub async fn client(
                let Ok(permit)=slots.clone().try_acquire_owned() else{m.rejected.fetch_add(1,Relaxed);continue};
                let (tx,rx)=mpsc::channel(64);flows.insert(id,tx);
                let s=udp.clone();let profile=path.clone();
-               let stats=m.clone();let alt=alternate.clone();
-               spawn(m.clone(),async move{let _p=permit;if let Some(d)=direct{direct_udp(d,s,addr,rx,profile,pid,stats).await}else if let Some(a)=alt{paths::run(c,a,s,(addr,rx,profile,pid),stats).await}else{datagrams(c.connect(0).await?,s,Some((addr,rx,profile,pid)),stats).await}});
+               let stats=m.clone();let alt=alternate.clone();let mode=mode.clone();
+               spawn(m.clone(),async move{let _p=permit;if let Some(d)=direct{direct_udp(d,s,addr,rx,profile,pid,stats).await}else if let Some(a)=alt{paths::run(c,a,s,(addr,rx,profile,pid),mode,stats).await}else{datagrams(c.connect(0).await?,s,Some((addr,rx,profile,pid)),stats).await}});
                }
                if flows[&id].try_send(buf[..n].to_vec()).is_err(){m.errors.fetch_add(1,Relaxed);}
                }

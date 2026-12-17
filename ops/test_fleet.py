@@ -71,3 +71,32 @@ with tempfile.TemporaryDirectory() as tmp:
         inv.write_text(json.dumps({**config,"target":bad}))
         run("preflight",False)
     print("private enrollment, file allowlist and invalid inventory checks passed")
+
+from monitor import pressure
+from cost import estimate
+for cpu, ram, expected in [(30,40,True),(85,20,False),(10,80,False)]:
+    assert pressure(health(sample,target),dict(CPUPerc=f"{cpu}%",MemPerc=f"{ram}%"))["available"] is expected
+for bad in ("nan%", "inf%", "absent"):
+    try:
+        pressure(health(sample,target),dict(CPUPerc=bad,MemPerc="40%"))
+    except ValueError:
+        continue
+    raise AssertionError(bad)
+assert not health(dict(sample,data_slots_used=24),target)["available"]
+assert estimate(10,"typical")["total_GB"]==1036.8
+assert estimate(10,"typical",included=0)["excess_USD"]==10.37
+assert estimate(10,"high")["vps"]==12
+assert estimate(10,"low",duty=.5)["total_GB"]==243
+print("Resource limits and cost arithmetic passed")
+assert estimate(10,"typical")["monthly_active"]==240
+assert estimate(10,"typical")["USD_per_MAU"]==.1
+assert estimate(50,"typical")["ram_limit_MiB"]==3840
+
+typical=estimate(100, "typical", duty=.25)
+assert typical["monthly_active"]==600
+assert typical["billed_GB_hour"]==.144 and typical["billed_GB_session"]==.288
+assert typical["billed_GB_MAU"]==4.32 and typical["USD_per_MAU"]==.4
+assert estimate(100, "high", duty=.25)["USD_per_MAU"]==1.36
+assert estimate(100, "high", duty=.25,session_hours=1)["billed_GB_session"]==.45
+# Four high-load users require two complete three-node groups, one partially filled.
+assert estimate(4,"high",included=250)["excess_USD"]==4.72

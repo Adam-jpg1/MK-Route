@@ -2,7 +2,7 @@
 // No CDP option, plugin or test bridge is compiled into the product.
 import assert from "node:assert/strict";
 import { spawn, execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, unlinkSync, rmdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { join, resolve } from "node:path";
 import { createSocket } from "node:dgram";
@@ -81,7 +81,7 @@ const shows = (s) =>
       evaluate("document.body.innerText.includes(" + JSON.stringify(s) + ")"),
     s,
   );
-async function open(port) {
+async function open(port, expected = "Save & arm") {
   app = launch(exe, [], {});
   let attempts = 0;
   const target = await until(async () => {
@@ -127,7 +127,7 @@ async function open(port) {
   console.log("Attached to installed WebView", target.type, target.url);
   ws = new WebSocket(target.webSocketDebuggerUrl);
   await once(ws, "open");
-  await shows("Save & arm");
+  await shows(expected);
   console.log("Installed app rendered");
 }
 async function end() {
@@ -268,6 +268,20 @@ try {
   console.log(
     "Transparent UI activation, crash, restoration and restart passed",
   );
+  // Disposable hosted runner only. Exclusive creation protects existing config.
+  const directory = String.raw`C:\Program Files\MK Route Access`;
+  const origin = join(directory, "origin.txt");
+  mkdirSync(directory);
+  try {
+    writeFileSync(origin, "https://route.invalid", {flag:"wx"});
+    await open(43891, "Verify access");
+    assert(await evaluate('document.querySelector("#mk-code")?.type==="password" && document.querySelector("button[type=submit]").disabled && !document.querySelector(".adapter")'));
+    await end();
+    console.log("Provisioned access screen and locked dashboard passed");
+  } finally {
+    unlinkSync(origin);
+    rmdirSync(directory);
+  }
 } catch (e) {
   if (ws?.readyState === 1)
     console.error(

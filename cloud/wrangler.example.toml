@@ -1,0 +1,18 @@
+# Deliberately non-deployable template. Configure an isolated staging account first.
+name = "mk-route-private-staging"
+main = "worker.mjs"
+compatibility_date = "2025-09-01"
+workers_dev = false
+
+[[d1_databases]]
+binding = "DB"
+database_name = "mk-route-test-only"
+database_id = "REPLACE_WITH_ISOLATED_STAGING_D1_ID"
+
+[[ratelimits]]
+name = "LIMIT"
+namespace_id = "REPLACE_WITH_UNIQUE_NUMERIC_NAMESPACE"
+simple = { limit = 30, period = 60 }
+
+[triggers]
+crons = ["17 * * * *"]

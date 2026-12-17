@@ -16,7 +16,7 @@ if (
   !["private", "stable"].includes(channel)
 )
   throw Error(
-    "Usage: node release/sign.mjs MKRoute-Setup.exe X.Y.Z SEQUENCE private|stable OFFLINE_KEY.pem",
+    "Usage: node release/sign.mjs MKRoute-Setup.exe X.Y.Z SEQUENCE private|stable OFFLINE_KEY.pem [NOTES.txt]",
   );
 const version = tag.split(".").map(Number);
 const seq = Number(sequence);
@@ -50,3 +50,23 @@ if (!verify(null, bytes, createPublicKey(key), sig))
   throw Error("Self-verification failed");
 writeFileSync("manifest.json", bytes, { flag: "wx" });
 writeFileSync("manifest.sig", sig, { flag: "wx" });
+// Optional detached notes leave the Rust manifest schema unchanged.
+if (process.argv[7]) {
+  const text = readFileSync(process.argv[7], "utf8");
+  const notes = Buffer.from(
+    JSON.stringify({
+      manifest: createHash("sha256").update(bytes).digest("hex"),
+      text,
+    }),
+  );
+  if (
+    !text.trim() ||
+    notes.length > 32768 ||
+    /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/u.test(
+      text,
+    )
+  )
+    throw Error("Invalid release notes");
+  writeFileSync("notes.json", notes, { flag: "wx" });
+  writeFileSync("notes.sig", sign(null, notes, key), { flag: "wx" });
+}

@@ -36,6 +36,11 @@ jobs:
       - uses: actions/checkout@v4
       - run: cargo build --release --locked
       - run: python3 benchmarks/cycles.py
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: python3 control/test_control.py
+      - run: MK_FLOW_TEST=1 node cloud/test.mjs
       - run: python3 ops/test_fleet.py
       - run: python3 compatibility/test_review.py
       - run: python3 benchmarks/matrix_test.py
@@ -59,10 +64,11 @@ jobs:
           cp src-tauri/target/release/mk-route-desktop.exe MKRoute.exe
       - uses: actions/upload-artifact@v4
         with:
-          name: MKRoute-0.4-dev-x64
+          name: MKRoute-0.5-RC-x64
           path: |
             MKRoute*.exe
             target/release/mk-route.exe
+      - run: cargo test --locked --release --manifest-path src-tauri/Cargo.toml access::tests
       - run: ./windows/components.ps1
       - shell: pwsh
         run: |
@@ -120,7 +126,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          name: MKRoute-0.4-dev-x64
+          name: MKRoute-0.5-RC-x64
           path: kit
       - uses: actions/download-artifact@v4
         with:
@@ -140,8 +146,12 @@ jobs:
           (cd kit/relay && sha256sum -c MKRoute-relay.tar.gz.sha256)
           cp BETA.md GAMES.md RELEASE.md SECURITY-REVIEW.md START-HERE.md kit/
           mkdir -p kit/ops kit/benchmarks
-          cp ops/README.md kit/ops/
-          cp benchmarks/{matrix.csv,matrix.svg,load.md,load-*.jsonl,REPORT.md} kit/benchmarks/
+          cp ops/README.md ops/cost.csv kit/ops/
+          cp -r launch release kit/
+          mkdir -p kit/cloud kit/control
+          cp cloud/README.md kit/cloud/
+          cp control/README.md kit/control/
+          cp benchmarks/{matrix.csv,matrix.svg,load.md,load-*.jsonl,REPORT.md,OBSERVATIONS.md} kit/benchmarks/
           cp -r compatibility kit/
           cd kit
           echo "$GITHUB_SHA" > REVISION
@@ -149,6 +159,6 @@ jobs:
           sha256sum -c SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
-          name: MKRoute-0.4-private-kit
+          name: MKRoute-0.5-RC-private-kit
           path: kit/
           if-no-files-found: error

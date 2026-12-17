@@ -5,7 +5,7 @@ from the network. All relay secrets live outside the source tree.
 """
 from pathlib import Path
 import io, tarfile, stat
-from monitor import dashboard, discover, health, publish, snapshot
+from monitor import dashboard, discover, health, publish, snapshot, pressure
 import argparse, json, os, re, subprocess as sp, shutil, time, ipaddress, concurrent.futures
 
 parser = argparse.ArgumentParser()
@@ -13,7 +13,10 @@ parser.add_argument("action", choices=["init", "install", "preflight", "check", 
 parser.add_argument("inventory", type=Path)
 parser.add_argument("vault", type=Path)
 parser.add_argument("--binary", type=Path, default=Path("target/release/mk-route"))
+parser.add_argument("--resource-check",action="store_true",help="Check pinned SSH Docker stats during polling")
 args = parser.parse_args()
+if args.resource_check and args.action not in ("watch","check"):
+    parser.error("Use --resource-check only with watch or check")
 binary = args.binary.resolve()
 vault = args.vault.resolve()
 os.umask(0o077)
@@ -104,8 +107,12 @@ def bundle(name,node):
             tar.addfile(info,io.BytesIO(value))
     return buf.getvalue()
 
+def pinned(node):
+    return ["ssh","-a","-x","-o","ClearAllForwardings=yes","-o","BatchMode=yes","-o","ConnectTimeout=15","-o","StrictHostKeyChecking=yes",node["ssh"]]
+
+
 def install(name,node,archive,image):
-    ssh=["ssh","-a","-x","-o","ClearAllForwardings=yes","-o","BatchMode=yes","-o","ConnectTimeout=15","-o","StrictHostKeyChecking=yes",node["ssh"]]
+    ssh=pinned(node)
     folder="/opt/mk-route-"+name
     port=node["address"].split(":")[1]
     upstream=" -e MK_NEXT="+nodes[node["via"]]["address"] if node.get("via") else ""
@@ -133,8 +140,13 @@ def poll(name):
     try:
         raw=sp.check_output([binary,"health",node["address"]],timeout=13,
              env={**os.environ,"MK_CREDENTIALS":str(vault/name)},stderr=sp.DEVNULL)
-        return name,health(json.loads(raw, object_pairs_hook=unique),target)
-    except (OSError,sp.SubprocessError,ValueError,KeyError):
+        row=health(json.loads(raw, object_pairs_hook=unique),target)
+        if args.resource_check and row["available"]:
+            command="docker stats --no-stream --format '{{json .}}' mk-route-"+name
+            sample=sp.check_output([*pinned(node),command],timeout=15,stderr=sp.DEVNULL)
+            pressure(row,json.loads(sample,object_pairs_hook=unique))
+        return name,row
+    except (OSError,sp.SubprocessError,ValueError,KeyError,TypeError):
         return name,{"available":False,"reason":"unreachable"}
 
 if args.action=="init":

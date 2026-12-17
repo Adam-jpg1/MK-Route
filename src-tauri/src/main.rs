@@ -1,7 +1,9 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+mod access;
 use tauri::Manager;
 #[tauri::command]
 async fn benchmark() -> Result<String, String> {
+    access::require()?;
     static LOCK: Mutex<()> = Mutex::new(());
     let work = tauri::async_runtime::spawn_blocking(|| {
         let _guard = LOCK
@@ -13,6 +15,7 @@ async fn benchmark() -> Result<String, String> {
 }
 #[tauri::command]
 fn history() -> Result<Vec<String>, String> {
+    access::require()?;
     mk_route::history().map_err(|e| e.to_string())
 }
 use mk_route::flow::Meter;
@@ -36,6 +39,9 @@ struct Worker {
 type Controller = Mutex<Option<Worker>>;
 #[tauri::command]
 fn installed() -> Vec<String> {
+    if access::require().is_err() {
+        return vec![];
+    }
     let mut found = Vec::new();
     for root in ["ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"] {
         let Some(root) = std::env::var_os(root) else {
@@ -60,6 +66,9 @@ fn installed() -> Vec<String> {
 }
 #[tauri::command]
 fn children(parent: String) -> Vec<String> {
+    if access::require().is_err() {
+        return vec![];
+    }
     #[cfg(windows)]
     {
         mk_route::owner::children(&parent)
@@ -72,6 +81,7 @@ fn children(parent: String) -> Vec<String> {
 }
 #[tauri::command]
 async fn applications() -> Result<Vec<String>, String> {
+    access::require()?;
     #[cfg(windows)]
     {
         tauri::async_runtime::spawn_blocking(mk_route::owner::apps)
@@ -87,6 +97,7 @@ async fn applications() -> Result<Vec<String>, String> {
 // Return selected fields, never raw remote JSON or credential locations.
 #[tauri::command]
 async fn relay_check() -> Result<Value, String> {
+    access::require()?;
     static LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
     let _guard = LOCK.try_lock().map_err(|_| "Relay check in progress")?;
     let peer = std::env::var("MK_FORWARD")
@@ -118,6 +129,10 @@ async fn relay_check() -> Result<Value, String> {
 #[tauri::command]
 fn status(state: tauri::State<Controller>) -> Result<Value, String> {
     let mut state = state.lock().map_err(|_| "controller unavailable")?;
+    if state.is_some() && access::require().is_err() {
+        state.take();
+        return Err("Access expired. Reconnect.".into());
+    }
     if state.as_ref().is_some_and(|w| w.task.is_finished()) {
         let w = state.take().unwrap();
         let result = w.runtime.block_on(w.task).map_err(|e| e.to_string())?;
@@ -131,12 +146,18 @@ fn status(state: tauri::State<Controller>) -> Result<Value, String> {
     })
 }
 #[tauri::command]
-fn adapter(path: String, capture: bool, state: tauri::State<Controller>) -> Result<(), String> {
+fn adapter(
+    path: String,
+    capture: bool,
+    mode: Option<String>,
+    state: tauri::State<Controller>,
+) -> Result<(), String> {
     let mut state = state.lock().map_err(|_| "controller unavailable")?;
     if path.is_empty() {
         state.take();
         return Ok(());
     }
+    access::require()?;
     if state.is_some() {
         return Err("Disable the existing profile first".into());
     }
@@ -184,7 +205,16 @@ fn adapter(path: String, capture: bool, state: tauri::State<Controller>) -> Resu
         .map_err(|e| e.to_string())?;
     let task = runtime.spawn(async move {
         let (tx, rx) = std::sync::mpsc::channel();
- let engine=mk_route::flow::client("127.0.0.1:41402".parse().unwrap(),peer,app,m,tx);
+ let engine=async move{
+     let run=mk_route::flow::client_mode("127.0.0.1:41402".parse().unwrap(),peer,app,m,tx,mode);
+     tokio::pin!(run);
+     loop {
+         tokio::select!{
+             value=&mut run=>return value,
+             _=tokio::time::sleep(std::time::Duration::from_secs(1))=>if access::require().is_err(){return Ok(())}
+         }
+     }
+ };
  tokio::pin!(engine);
  if !capture{return engine.await.map_err(|e|e.to_string())}
  let addr=tokio::select!{
@@ -221,6 +251,7 @@ fn adapter(path: String, capture: bool, state: tauri::State<Controller>) -> Resu
 }
 #[tauri::command]
 fn export_report(state: tauri::State<Controller>, app: tauri::AppHandle) -> Result<String, String> {
+    access::require()?;
     let guard = state.lock().map_err(|_| "busy")?;
     let stats = guard.as_ref().ok_or("Arm a profile first")?.meter.report();
     let p = app
@@ -250,6 +281,7 @@ fn main() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            access::access_session,
             benchmark,
             export_report,
             history,

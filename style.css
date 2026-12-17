@@ -195,3 +195,73 @@ svg {
 .adapter input[list] {
   width: 45%;
 }
+.account-strip,
+.mode {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  font-size: 13px;
+  color: #bbc8dd;
+  margin: 14px 0;
+}
+.account-strip button {
+  margin-left: auto;
+  padding: 8px 12px;
+}
+.mode select,
+.access input[type="password"] {
+  background: #0e1118;
+  border: 1px solid #475263;
+  color: white;
+  border-radius: 7px;
+  padding: 10px;
+}
+.access {
+  max-width: 890px;
+  margin: 8vh auto;
+}
+.access article {
+  max-width: 44%;
+  min-width: 320px;
+  padding: 52px 34px;
+}
+.access .hole {
+  top: 27%;
+  right: 16%;
+}
+.access .planet {
+  top: 74%;
+}
+.access form {
+  margin-top: 22px;
+  line-height: 1.55;
+}
+.access input[type="password"] {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  margin: 8px 0 16px;
+  padding: 14px;
+  font-size: 15px;
+  letter-spacing: 1px;
+}
+.access input[type="checkbox"] {
+  accent-color: #228aff;
+}
+.access button[type="submit"] {
+  width: 100%;
+  font-size: 15px;
+}
+.access button[type="button"] {
+  background: #222d41;
+  margin-right: 8px;
+}
+.access [role="alert"],
+.account-strip [role="alert"] {
+  color: #f1caa4;
+}
+.access :focus-visible,
+.mode select:focus-visible {
+  outline: 2px solid #439eff;
+}

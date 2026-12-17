@@ -1,8 +1,82 @@
 {
-  "Fortnite": {"source":"https://www.epicgames.com/site/en-US/community-rules","review":"Fair play rules. Confirm title-specific authorization before trials.","hold":false},
-  "Valorant": {"source":"https://www.riotgames.com/en/terms-of-service","review":"Unauthorized communications interception and redirection explicitly restricted. Do not enable.","hold":true},
-  "Counter-Strike 2": {"source":"https://help.steampowered.com/en/faqs/view/571A-97DA-70E9-FF74","review":"VAC guidance does not grant networking-tool approval. Private tests require authorization.","hold":false},
-  "Apex Legends": {"source":"https://www.ea.com/legal/user-agreement","review":"Review EA monitoring, anti-cheat and third-party program restrictions for the tested build.","hold":false},
-  "Rocket League": {"source":"https://www.rocketleague.com/en/code-of-conduct","review":"Review the EAC online play and third-party rules. Never disable EAC.","hold":false},
-  "Call of Duty": {"source":"https://support.activision.com/articles/call-of-duty-security-and-enforcement-policy","review":"RICOCHET and unauthorized software enforcement apply. Obtain approval before testing.","hold":false}
+  "Fortnite": {
+    "source": "https://www.epicgames.com/site/en-US/community-rules",
+    "review": "Fair play rules. Confirm title-specific authorization before trials.",
+    "hold": false
+  },
+  "Valorant": {
+    "source": "https://www.riotgames.com/en/terms-of-service",
+    "review": "Unauthorized communications interception and redirection explicitly restricted. Do not enable.",
+    "hold": true
+  },
+  "Counter-Strike 2": {
+    "source": "https://help.steampowered.com/en/faqs/view/571A-97DA-70E9-FF74",
+    "review": "VAC guidance does not grant networking-tool approval. Private tests require authorization.",
+    "hold": false
+  },
+  "Apex Legends": {
+    "source": "https://www.ea.com/legal/user-agreement",
+    "review": "Review EA monitoring, anti-cheat and third-party program restrictions for the tested build.",
+    "hold": false
+  },
+  "Rocket League": {
+    "source": "https://www.rocketleague.com/en/code-of-conduct",
+    "review": "Review the EAC online play and third-party rules. Never disable EAC.",
+    "hold": false
+  },
+  "Call of Duty": {
+    "source": "https://support.activision.com/articles/call-of-duty-security-and-enforcement-policy",
+    "review": "RICOCHET and unauthorized software enforcement apply. Obtain approval before testing.",
+    "hold": false
+  },
+  "Overwatch 2": {
+    "source": "https://www.blizzard.com/en-us/legal",
+    "review": "Review Blizzard's EULA and anti-cheat rules. Separate Battle.net traffic from the game.",
+    "hold": true
+  },
+  "League of Legends": {
+    "source": "https://www.riotgames.com/en/terms-of-service",
+    "review": "Riot restricts unauthorized interception and redirection. Do not enable capture.",
+    "hold": true
+  },
+  "Rainbow Six Siege": {
+    "source": "https://www.ubisoft.com/legal/documents/termsofuse/en-US",
+    "review": "Review Ubisoft terms and Siege-specific anti-cheat guidance. Exclude Ubisoft Connect services.",
+    "hold": true
+  },
+  "PUBG": {
+    "source": "https://pubg.com/en/clause/rules_of_conduct",
+    "review": "Confirm regional rules of conduct and permission for third-party networking software.",
+    "hold": true
+  },
+  "Marvel Rivals": {
+    "source": "https://www.marvelrivals.com/",
+    "review": "Locate the current regional user agreement from the publisher and verify third-party tool rules.",
+    "hold": true
+  },
+  "Roblox": {
+    "source": "https://en.help.roblox.com/hc/en-us/articles/115004647846-Roblox-Terms-of-Use",
+    "review": "Review Roblox terms and the individual experience rules. Exclude Studio and browser traffic.",
+    "hold": true
+  },
+  "Minecraft": {
+    "source": "https://www.minecraft.net/en-us/eula",
+    "review": "Review the EULA and server rules. Test Java and Bedrock separately. Never select a shared Java runtime.",
+    "hold": true
+  },
+  "Escape from Tarkov": {
+    "source": "https://www.escapefromtarkov.com/legals/license_agreement",
+    "review": "Verify the license for the tested build and BattlEye requirements. Exclude the launcher.",
+    "hold": true
+  },
+  "Battlefield": {
+    "source": "https://www.ea.com/legal/user-agreement",
+    "review": "Review EA rules for the specific Battlefield release. Do not transfer results across releases.",
+    "hold": true
+  },
+  "GTA Online": {
+    "source": "https://www.rockstargames.com/legal",
+    "review": "Review Rockstar terms and online enforcement rules. Separate Legacy and Enhanced builds.",
+    "hold": true
+  }
 }
