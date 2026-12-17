@@ -1,0 +1,73 @@
+"""Run as administrator on an isolated Windows test PC. No route or firewall changes."""
+import os,sys,ctypes as ct,socket,subprocess as sp,threading,time,contextlib,tempfile,uuid
+from pathlib import Path
+here=Path(__file__).resolve().parent
+binary=here/'mk-route.exe'
+helper=here/'MKCapture.exe'
+kernel=ct.WinDLL("kernel32",use_last_error=True)
+kernel.CreateEventW.restype=ct.c_void_p
+name="Local\\MKRoute-"+str(uuid.uuid4())
+stop=ct.c_void_p(kernel.CreateEventW(None,1,0,name))
+assert stop.value and ct.windll.shell32.IsUserAnAdmin()
+ip="127.0.0.1"
+dest=(ip,41601)
+via=ip+":41603"
+def serve(s,tcp):
+    while True:
+        if tcp:
+            conn,addr=s.accept()
+            with conn:
+                body=conn.recv(1024)
+                conn.sendall(str(addr[1]).encode()+b":"+body)
+        else:
+            data,addr=s.recvfrom(2000)
+            s.sendto(str(addr[1]).encode()+b":"+data,addr)
+def request(tcp,redirect):
+    with socket.socket(socket.AF_INET,socket.SOCK_STREAM if tcp else socket.SOCK_DGRAM) as s:
+        s.settimeout(6)
+        s.connect(dest)
+        port=s.getsockname()[1]
+        nonce=os.urandom(32)
+        s.sendall(nonce)
+        data=s.recv(2000)
+        received,body=data.split(b":",1)
+        print("TCP" if tcp else "UDP","client port",port,"destination observed",int(received),flush=True)
+        assert body==nonce and (port!=int(received))==redirect
+with tempfile.TemporaryDirectory() as d,contextlib.ExitStack() as stack:
+    os.environ.update(MK_CREDENTIALS=d)
+    os.environ.pop("MK_AUTO_ECHO",None)
+    sp.run([binary,"init"],cwd=d,check=True)
+    for tcp in (False,True):
+        s=socket.socket(socket.AF_INET,socket.SOCK_STREAM if tcp else socket.SOCK_DGRAM)
+        s.bind(dest)
+        if tcp:s.listen()
+        threading.Thread(target=serve,args=(s,tcp),daemon=True).start()
+    def launch(*args):
+        p=sp.Popen(args,cwd=d)
+        stack.callback(p.wait)
+        stack.callback(p.kill)
+        time.sleep(1)
+        assert p.poll() is None,(args[0],p.poll())
+        return p
+    relay=launch(binary,"forward",via,"127.0.0.1:41601")
+    engine=launch(binary,"adapter","127.0.0.1:41402",via,helper)
+    request(False,False)
+    request(True,False)
+    cap=launch(helper,sys.executable,ip,"41601",str(os.getpid()),name)
+    for tcp in (False,True):request(tcp,True)
+    sp.run(["powershell.exe","-NoProfile","-Command", """
+    $u=[Net.Sockets.UdpClient]::new()
+    $u.Connect('127.0.0.1',41601)
+    $u.Client.ReceiveTimeout=3000
+    $n=$u.Send([byte[]](65,66),2)
+    $e=[Net.IPEndPoint]::new([Net.IPAddress]::Any,0)
+    $r=[Text.Encoding]::ASCII.GetString($u.Receive([ref]$e))
+    if($r -ne "$($u.Client.LocalEndPoint.Port):AB"){exit 1}
+    Write-Output "unselected direct $r"
+    """],check=True)
+    time.sleep(2)
+    kernel.SetEvent(stop)
+    assert cap.wait(timeout=5)==0
+    request(False,False)
+    request(True,False)
+    print("transparent test passed")

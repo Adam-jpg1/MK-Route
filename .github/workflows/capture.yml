@@ -1,0 +1,27 @@
+name: Controlled Windows capture
+on: [push, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  helper:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: ./windows/components.ps1
+      - shell: cmd
+        run: |
+          call "%ProgramFiles%\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat"
+          call windows\compile.cmd
+      - run: cargo build --release --locked
+      - run: Copy-Item target/release/mk-route.exe windows/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MKRoute-integration
+          path: |
+            windows/MKCapture.exe
+            windows/mk-route.exe
+            windows/test.py
+            windows/components.ps1
+            windows/test.ps1
+      - run: python windows/test.py
