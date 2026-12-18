@@ -16,7 +16,7 @@ from sync import cycle
 fixture = json.load(sys.stdin)
 exe = Path("target/release/mk-route").resolve()
 host = "127.0.0.1"
-dest,relay,bind = [(host,n) for n in (44701,44702,44703)]
+dest,relay,bind = [(host,n) for n in (24701,24702,24703)]
 def spec(a):
     return "%s:%s"%a
 
@@ -61,7 +61,16 @@ with tempfile.TemporaryDirectory() as tmp, contextlib.ExitStack() as stack:
             except OSError:
                 return
     threading.Thread(target=echo,daemon=True).start()
-    launch(dict(admin_env,MK_GRANTS=str(grants),MK_USAGE=str(usage)),"forward",spec(relay),spec(dest))
+    for command,extra in [("licensed-forward",{}),("forward",{"MK_USAGE":str(usage)})]:
+        check=subprocess.run([exe,command,spec(relay),spec(dest)],env=dict(admin_env,**extra),
+                             capture_output=True,timeout=5)
+        assert check.returncode and b"MK_GRANTS required" in check.stderr
+    launch(dict(admin_env,MK_GRANTS=str(grants),MK_USAGE=str(usage)),"licensed-forward",spec(relay),spec(dest))
+    def ready(expected):
+        result=subprocess.run([exe,"licensed-ready",spec(relay)],env=admin_env,
+                              capture_output=True,timeout=10)
+        assert (result.returncode==0)==expected
+    ready(True)
     def health(env,ok):
         p=subprocess.run([exe,"health",spec(relay)],env=env,capture_output=True,timeout=10)
         assert (p.returncode==0)==ok
@@ -82,8 +91,25 @@ with tempfile.TemporaryDirectory() as tmp, contextlib.ExitStack() as stack:
     # Keep operator health permission while denying its legacy forwarding key.
     ticket.write_bytes(bytes.fromhex(fixture["ticket"]))
     health(user_env,True)
-    peer=launch(user_env,"adapter",spec((host,44704)),spec(relay),"local-test-only")
-    bind=(host,44704)
+    peer=launch(user_env,"adapter",spec((host,24704)),spec(relay),"local-test-only")
+    bind=(host,24704)
+    # Use the same session for a real TCP stream before occupying its only slot with UDP.
+    listener=stack.enter_context(socket.socket())
+    listener.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)
+    listener.bind(dest)
+    listener.listen()
+    listener.settimeout(5)
+    payload=os.urandom(4096)
+    with socket.create_connection(bind,timeout=5) as tcp:
+        tcp.sendall(payload)
+        tcp.shutdown(socket.SHUT_WR)
+        stream,_=listener.accept()
+        with stream:
+            stream.settimeout(5)
+            assert stream.makefile("rb").read()==payload
+            stream.sendall(payload[::-1])
+        assert tcp.makefile("rb").read()==payload[::-1]
+    time.sleep(1)
     primary=sock()
     probe(primary,True)
     probe(sock(),False)
@@ -96,4 +122,8 @@ with tempfile.TemporaryDirectory() as tmp, contextlib.ExitStack() as stack:
     probe(primary,False)
     health(user_env,False)
     assert len(seen)==1
-    print("Worker to QUIC passed. Wrong ticket, legacy forwarding, over-limit and revoked traffic denied.")
+    grants.write_text("{")
+    time.sleep(2)
+    ready(False)
+    health(admin_env,True)
+    print("Worker to QUIC TCP and UDP passed. Wrong ticket, legacy forwarding, over-limit and revoked traffic denied.")

@@ -161,6 +161,10 @@ impl Access {
     }
     pub(super) fn configured() -> Result<Option<Self>> {
         let Some(file) = std::env::var_os("MK_GRANTS") else {
+            ensure!(
+                std::env::var_os("MK_USAGE").is_none(),
+                "MK_GRANTS required with MK_USAGE"
+            );
             return Ok(None);
         };
         let path = PathBuf::from(file);

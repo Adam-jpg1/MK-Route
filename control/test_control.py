@@ -142,12 +142,14 @@ class ControlTests(unittest.TestCase):
         inv = {"nodes":nodes,"pair":["la","ny"],"target":"8.8.4.4:41601"}
         image = "sha256:" + "a"*64
         cmd = plan(inv,"la",image)
+        self.assertIn("licensed-forward",cmd)
+        self.assertIn("licensed-ready",cmd[cmd.index("--health-cmd")+1])
         self.assertIn("MK_GRANTS=/authorization/grants.json",cmd)
         self.assertIn("MK_USAGE=/metrics/usage.json",cmd)
         self.assertTrue(any("dst=/authorization,readonly" in x for x in cmd))
         with self.assertRaises(ValueError):
             plan(inv,"dal",image)
-        for target in ["169.254.169.254:80", "10.0.0.1:1", "8.8.8.8:41403", "1.1.1.1:41403"]:
+        for target in ["169.254.169.254:80", "10.0.0.1:1", "1.1.1.1:443", "8.8.8.8:22", "8.8.8.8:41403", "1.1.1.1:41403"]:
             with self.assertRaises(ValueError):
                 plan(dict(inv,target=target),"la",image)
 
