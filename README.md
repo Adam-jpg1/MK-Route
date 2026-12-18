@@ -4,7 +4,7 @@
 
 # MK Route • explicit application adapter
 
-Experimental Windows x64 adapter for controlled applications with a configurable server endpoint. No account, ads, purchases or subscriptions. **No game has been validated.** This mode requires an application to connect to the local adapter. See the separate capture guide above for the 0.4 integration. [Original measurement lab and SQLite history](PHASE1.md) remain independent of application traffic.
+Experimental Windows x64 adapter for controlled applications with a configurable server endpoint. Private lab mode requires no account. Licensed ingress requires an [access code](START-HERE.md). No ads, purchases or subscriptions are active. **No game has been validated.** This mode requires an application to connect to the local adapter. See the separate capture guide above for the 0.5 integration. [Original measurement lab and SQLite history](PHASE1.md) remain independent of application traffic.
 
 ## First test on Windows
 

@@ -1,3 +1,14 @@
+# 0.5 candidate security boundary
+
+This source review covers the changes from b0ab675. The earlier review below still applies to private shared-key installations.
+
+- [Worker](cloud/README.md) uses explicit Route entitlements and existing MK license hashes. A legacy offline signature cannot authorize relay traffic. Bundles share the original device binding. Protect the administration API with independent credentials and a restricted management network. Do not register production origins or bind the production D1 database during testing.
+- [Ingress synchronization](control/README.md) ships a sensitive, bounded inventory of symmetric grant verifiers. The QUIC exporter binds the proof to a connection. A leaked verifier could impersonate a user, so isolate ingress hosts and snapshots, rotate compromised credentials and revoke affected sessions. Synchronization delay permits a short revocation window. Stale inventories deny forwarding. A stale file test is different from an actual network partition.
+- Apply the per-ingress limit to each user. Usage is approximate, resets can occur and simultaneous flows on different hosts are independent. No global quota or billing ledger exists. Keep shared-key egress firewalled to trusted ingress only. Missing MK_GRANTS selects legacy behavior. Verify the deployment rejects operator-key data connections before exposing a licensed ingress.
+- The lab desktop is intentionally available without an origin. Set a reviewed build-time origin for distribution. Protect origin provisioning with Windows ACLs. CurrentUser DPAPI reduces exposure at rest. Code running as that user could still extract credentials. MachineGuid binding is not device attestation. Expire and revoke remotely after lost devices.
+- Update metadata and publisher verification are separate. The negative test checks an unsigned fixture and unchanged local sequence. A signed success path, real certificate rollover and recovery from an interrupted update remain release gates. Review [operator instructions](release/README.md).
+- [Validation log](VALIDATION.md) identifies which tests actually ran. Independent review, hosted rate limiting, abuse/load tests and restricted-destination validation on the deployed network remain open. No public distribution approval.
+
 # Private beta security review
 
 Scope covers the application relay, original echo service, desktop IPC and Windows helper boundary, update verification and installer trust. This is a source review with regression checks. It provides no independent audit certificate or publisher clearance.

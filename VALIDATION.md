@@ -1,3 +1,23 @@
+# 0.5 private release candidate f515ac5
+
+[Windows installer and portable ZIP](https://github.com/Adam-jpg1/MK-Route/actions/runs/50187214067/artifacts/17179065078) · [Relay source](https://github.com/Adam-jpg1/MK-Route/actions/runs/50187214067/artifacts/17176853829) · [Build evidence](https://github.com/Adam-jpg1/MK-Route/actions/runs/50187214067) · [Capture evidence](https://github.com/Adam-jpg1/MK-Route/actions/runs/50187214111)
+
+The Windows-only ZIP SHA-256 is `bc7d61bf0c13673656ba299d10d5de8817d5d347786d2cf5118d8cd9265cf3ce`. Artifacts require GitHub access and expire. These are unsigned testing builds. Authenticate the workflow and compare archive hashes before extracting.
+
+## Development log and acceptance
+
+- 6b54b9d introduced MK Tweaks entitlement integration, short-lived grants, operator controls, desktop access and modes, deployment and release tools. f515ac5 corrected Windows rejection reporting for unsigned packages after the first CI failure. No production deployment, payment changes or public release.
+- Passed locally and on hosted Linux with real Worker logic, a SQLite D1 substitute, simulated throttling, Python synchronization and encrypted Rust forwarding. Invalid, legacy, over-limit and revoked traffic failed as expected. This fixture exercised UDP. The Windows licensed path against a live Worker remains pending.
+- Passed on Windows Server 2022 and 2025 with live WinDivert, selected and control traffic, TCP and UDP, IPv4 and IPv6, repeated operations and crash recovery in a lab. The stock installer completed three launch/uninstall cycles. A separate automation package completed three cycles and tested the installed UI, saved activation, history, restart, discovery and provisioned login lock. DPAPI round trip and cross-origin rejection used an offline response fixture.
+- Passed 15 engine tests, container exercise, stability suite, both Cargo audits and npm dependency checks. See [security review](SECURITY-REVIEW.md). No independently certified security audit.
+- [0.5 measurements and raw trials](benchmarks/RC05.md) include 30 faults, four randomized runs and 12,000 streams. Results vary under load. [Prior synthetic matrix](benchmarks/REPORT.md) and [concurrency evidence](benchmarks/load.md) remain separate. No competitor or gameplay measurements.
+- Pending engineering includes safe multi-destination game discovery and ownership across process reuse, global license quotas and usage, customer relay provisioning, integrated signed update recovery, startup/tray preferences and complete diagnostics. Current admin tools are terminal based. Treat manually approved endpoints as the capture boundary.
+- Before public release, authorize [isolated Worker staging](cloud/README.md), then [test hosts](ops/README.md) with [licensed ingress](control/README.md). Use [desktop provisioning](START-HERE.md), test revocation and network outage, then verify actual WAN performance and costs. Complete [signing and update tests](release/README.md), driver distribution review, disposable Windows 10/11 hardware acceptance via Validate.cmd, sleep, reboot and network changes. Obtain [game clearance and evidence](GAMES.md) and review [launch drafts](launch/README.md). No personal PC is required now.
+
+[Combined kit with capture helper and validation utility](https://github.com/Adam-jpg1/MK-Route/actions/runs/50187214067/artifacts/17177464169) has workflow-reported archive SHA-256 `8525473d94bdcc12d96346263bbe56fbb798a478abcd32beb4d7dc057e7503f0`. All seven jobs passed. The following results are historical.
+
+---
+
 # Private engineering beta f4a25e8
 
 [Download the combined private kit](https://github.com/Adam-jpg1/MK-Route/actions/runs/50149443913/artifacts/17160419024) · [Build and checksums](https://github.com/Adam-jpg1/MK-Route/actions/runs/50149443913) · [Windows capture evidence](https://github.com/Adam-jpg1/MK-Route/actions/runs/50149443969)
