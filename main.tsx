@@ -2,6 +2,9 @@ import React, { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { invoke } from "@tauri-apps/api/core";
 import "./style.css";
+import "./vault.css";
+import Workspace from "./Workspace";
+import Cosmos from "./Cosmos";
 import Access from "./Access";
 type Run = {
   time: number;
@@ -130,6 +133,12 @@ function Adapter() {
     }, 15000);
     return () => clearInterval(timer);
   }, [!!live]);
+  useEffect(() => {
+    if (live) document.body.dataset.routing = "active";
+    return () => {
+      delete document.body.dataset.routing;
+    };
+  }, [!!live]);
   function selectProfile(x: string) {
     choose(x);
     related([]);
@@ -167,264 +176,323 @@ function Adapter() {
   const stats = live?.stats,
     measure = stats?.measurements;
   return (
-    <div className="adapter">
-      <h3>
-        Application routing　<small>UDP + TCP　 /　 127.0.0.1:41402</small>
-      </h3>
-      <div className="preflight">
-        <button disabled={checking} onClick={checkRelay}>
-          {checking ? "Checking…" : "Check relay"}
-        </button>
-        <div role="status">
-          {relay && (
-            <>
-              <strong>
-                {relay.available
-                  ? "Primary accepting sessions"
-                  : "Primary at capacity"}
-              </strong>{" "}
-              · {relay.primary} · {relay.setup.toFixed(1)} ms setup
-              <br />
-              Relay destination {relay.target} ·{" "}
-              {relay.helper ? "Helper installed" : "Optional helper missing"}{" "}
-              ·{" "}
-            </>
-          )}
-          {checked}
-        </div>
-      </div>
-      <label className="mode">
-        Routing preference
-        <select
-          aria-label="Routing preference"
-          value={mode}
-          disabled={pending || !!live}
-          onChange={(e) => {
-            pickMode(e.target.value);
-            try {
-              localStorage.setItem("mode", e.target.value);
-            } catch {
-              notify("Preference applies until the app closes.");
-            }
-          }}
-        >
-          <option value="">Operator default</option>
-          <option value="automatic">Automatic</option>
-          <option value="latency">Lowest latency</option>
-          <option value="competitive">Competitive</option>
-          <option value="stability">Maximum stability</option>
-          <option value="manual">Manual · primary only</option>
-        </select>
-        <span>
-          {mode === "manual"
-            ? "Uses the configured primary relay."
-            : "Adaptive preferences require two configured UDP paths."}
-        </span>
-      </label>
-      <label>
-        <input
-          type="checkbox"
-          disabled={!!live || pending}
-          checked={live?.capture ?? capture}
-          onChange={(e) => transparent(e.target.checked)}
-        />{" "}
-        Transparent capture · Windows administrator consent required
-      </label>
-      <p>
-        {(live?.capture ?? capture)
-          ? "Experimental · only new connections to the approved destination reported by the relay. No game verified. Use only with publisher permission. Disabling may interrupt the session."
-          : "Configure the application to use 127.0.0.1:41402. Restore its original server before disabling."}
-      </p>
-      {!live && profiles.length > 0 && (
-        <div className="saved">
-          {profiles.map((x) => (
-            <div key={x}>
-              <button
-                disabled={pending}
-                onClick={() => selectProfile(x)}
-                title={x}
-              >
-                {basename(x)} ·{" "}
-                {apps.some((y) => y.toLowerCase() === x.toLowerCase())
-                  ? "running"
-                  : "saved"}
-              </button>
-              <code>{x}</code>
-              {capture && (
-                <button
-                  className="activate"
-                  disabled={pending || /valorant/i.test(x)}
-                  onClick={() => {
-                    selectProfile(x);
-                    toggle(x);
-                  }}
-                >
-                  Enable saved capture
-                </button>
-              )}
-              <button
-                disabled={pending}
-                onClick={() => remember(profiles.filter((y) => y !== x))}
-              >
-                Forget
-              </button>
-            </div>
-          ))}
-        </div>
-      )}
-      {!live &&
-        (games.length > 0 || apps.some((x) => gameImage.test(basename(x)))) && (
-          <details open>
-            <summary>
-              Game hints · unverified · check publisher policy before use
-            </summary>
-            {[
-              ...new Set([
-                ...apps.filter((x) => gameImage.test(basename(x))),
-                ...games,
-              ]),
-            ].map((x) => (
-              <button
-                key={x}
-                title={x}
-                disabled={pending || /valorant/i.test(x)}
-                onClick={() => selectProfile(x)}
-              >
-                {basename(x)} ·{" "}
-                {/valorant/i.test(x)
-                  ? "Policy hold"
-                  : apps.includes(x)
-                    ? "Running"
-                    : "Installed"}
-              </button>
-            ))}
-          </details>
-        )}
-      <input
-        disabled={!!live || pending}
-        list="apps"
-        value={live?.app || path}
-        onChange={(e) => {
-          selectProfile(e.target.value);
-        }}
-        placeholder="Choose a running app or enter its full .exe path"
+    <>
+      <Workspace
+        profiles={profiles}
+        select={selectProfile}
+        disabled={pending || !!live}
       />
-      <datalist id="apps">
-        {[...new Set([...profiles, ...apps])].map((x) => (
-          <option key={x} value={x}>
-            {profiles.includes(x) ? "Saved" : "Running"}
-          </option>
-        ))}
-      </datalist>
-      {/^(java|javaw)\.exe$/i.test(basename(path)) && (
-        <p role="alert">
-          Shared Java runtimes can include unrelated applications. Select an
-          isolated executable before using capture.
-        </p>
-      )}
-      <button onClick={refresh}>Refresh</button>
-      <button
-        disabled={!!live || pending || !path}
-        onClick={() =>
-          invoke<string[]>("children", { parent: path })
-            .then((x) => {
-              related(x);
-              notify(
-                x.length
-                  ? "Select a child explicitly."
-                  : "No accessible child process detected.",
-              );
-            })
-            .catch((e) => notify(String(e)))
-        }
-      >
-        Find children
-      </button>
-      {!live &&
-        children.map((x) => (
-          <button
-            key={x}
-            onClick={() => {
-              choose(x);
-              related([]);
-              notify("");
-            }}
-          >
-            {x}
-          </button>
-        ))}
-      <button
-        disabled={pending || (!live && !path)}
-        className="activate"
-        onClick={() => toggle()}
-      >
-        {live ? "Disable" : "Save & arm"}
-      </button>
-      <p>
-        {message && (
-          <span role="status">
-            {message}
-            <br />
-          </span>
-        )}{" "}
-        {(live?.capture && !live.confirmed
-          ? "Waiting for relay verification and Windows helper…"
-          : null) ||
-          stats?.route ||
-          (live ? "Starting…" : "Disabled • no local forwarding")}
-      </p>
-      {stats && (
-        <>
-          {stats.paths && (
-            <p>
-              {stats.switches} switches · {stats.rejoins} rejoined paths ·{" "}
-              {stats.copies} additional UDP copies
-            </p>
-          )}
-          <b>
-            {stats.active} active flows　 {stats.bytes.toLocaleString()} payload
-            bytes　 {stats.udp} UDP packets · {stats.units - stats.udp} stream
-            chunks　 {stats.errors} errors　 {stats.rejected} rejected
-          </b>
-          <p>
+      <div id="routing" className="hero">
+        <div className="sky-window">
+          <Cosmos />
+        </div>
+        <div className="console">
+          <div className="eyebrow">
+            <i /> APPLICATION ROUTING
+          </div>
+          <h1>
+            {live
+              ? live.capture
+                ? live.confirmed
+                  ? "Capture armed"
+                  : "Connecting…"
+                : "Adapter on"
+              : "Routing off"}
+          </h1>
+          <div className="sub">
+            {live
+              ? basename(live.app)
+              : "Select an executable to configure forwarding."}
+          </div>
+          <div className="picker">
+            {" "}
+            <input
+              disabled={!!live || pending}
+              list="apps"
+              value={live?.app || path}
+              onChange={(e) => {
+                selectProfile(e.target.value);
+              }}
+              aria-label="Application executable"
+              placeholder="Select app or enter .exe path"
+            />
+            <datalist id="apps">
+              {[...new Set([...profiles, ...apps])].map((x) => (
+                <option key={x} value={x}>
+                  {profiles.includes(x) ? "Saved" : "Running"}
+                </option>
+              ))}
+            </datalist>
+          </div>
+          <div className="actions">
+            {" "}
             <button
+              disabled={pending || (!live && !path)}
+              className="activate"
+              onClick={() => toggle()}
+            >
+              {live ? "Disable" : "Save & arm"}
+            </button>
+            <button onClick={refresh}>Refresh</button>
+            <button
+              disabled={!!live || pending || !path}
               onClick={() =>
-                invoke<string>("export_report")
-                  .then((p) => notify("Saved " + p))
+                invoke<string[]>("children", { parent: path })
+                  .then((x) => {
+                    related(x);
+                    notify(
+                      x.length
+                        ? "Select a child explicitly."
+                        : "No accessible child process detected.",
+                    );
+                  })
                   .catch((e) => notify(String(e)))
               }
             >
-              Export diagnostics
+              Find children
             </button>
-            {live?.capture && live.confirmed
-              ? "Capture armed · " + live.app
-              : ""}
-          </p>
-          {stats.paths?.paths.map((p, i) => (
-            <p key={i}>
-              Path {i + 1}{" "}
-              {stats.paths?.active === i ? "· Active" : "· Standby"} ·{" "}
-              {p?.healthy ? "Available" : "Unavailable / testing"} · egress RTT{" "}
-              {p?.quality.avg?.toFixed(2) ?? "—"} ms · jitter{" "}
-              {p?.quality.jitter?.toFixed(2) ?? "—"} ms · missed{" "}
-              {p?.quality.loss?.toFixed(1) ?? "—"}%
-            </p>
-          ))}
-          {measure && (
-            <p>
-              {(["direct", "relay"] as const).map((k) => (
-                <span key={k}>
-                  Destination echo via {k} · {measure[k].avg?.toFixed(2) ?? "—"}{" "}
-                  ms mean · {measure[k].jitter?.toFixed(2) ?? "—"} ms jitter ·{" "}
-                  {measure[k].loss.toFixed(1)}% missed
-                  <br />
-                </span>
-              ))}
-            </p>
+          </div>
+          {(live?.capture ?? capture) && (
+            <span className="feedback">
+              Experimental capture · Approved destinations only. Disabling may
+              interrupt play.
+            </span>
           )}
-        </>
-      )}
-    </div>
+          {message && (
+            <span className="feedback" role="status">
+              {message}
+            </span>
+          )}
+        </div>
+      </div>
+      <div className="telemetry">
+        {[
+          ["Active flows", stats?.active],
+          ["UDP packets", stats?.udp],
+          ["Payload", stats ? (stats.bytes / 1024).toFixed(1) + " KiB" : null],
+          ["Errors", stats?.errors],
+        ].map(([label, value]) => (
+          <div key={label}>
+            <small>{label}</small>
+            <b>{value?.toLocaleString() ?? "—"}</b>
+          </div>
+        ))}
+      </div>
+      <div className="adapter" id="preferences">
+        <h3>
+          Route settings　<small>UDP + TCP　 /　 127.0.0.1:41402</small>
+        </h3>
+        <div className="preflight">
+          <button disabled={checking} onClick={checkRelay}>
+            {checking ? "Checking…" : "Check relay"}
+          </button>
+          <div role="status">
+            {relay && (
+              <>
+                <strong>
+                  {relay.available
+                    ? "Primary accepting sessions"
+                    : "Primary at capacity"}
+                </strong>{" "}
+                · {relay.primary} · {relay.setup.toFixed(1)} ms setup
+                <br />
+                Relay destination {relay.target} ·{" "}
+                {relay.helper ? "Helper installed" : "Optional helper missing"}{" "}
+                ·{" "}
+              </>
+            )}
+            {checked}
+          </div>
+        </div>
+        <label className="mode">
+          Routing preference
+          <select
+            aria-label="Routing preference"
+            value={mode}
+            disabled={pending || !!live}
+            onChange={(e) => {
+              pickMode(e.target.value);
+              try {
+                localStorage.setItem("mode", e.target.value);
+              } catch {
+                notify("Preference applies until the app closes.");
+              }
+            }}
+          >
+            <option value="">Operator default</option>
+            <option value="automatic">Automatic</option>
+            <option value="latency">Lowest latency</option>
+            <option value="competitive">Competitive</option>
+            <option value="stability">Maximum stability</option>
+            <option value="manual">Manual · primary only</option>
+          </select>
+          <span>
+            {mode === "manual"
+              ? "Uses the configured primary relay."
+              : "Adaptive preferences require two configured UDP paths."}
+          </span>
+        </label>
+        <label>
+          <input
+            type="checkbox"
+            disabled={!!live || pending}
+            checked={live?.capture ?? capture}
+            onChange={(e) => transparent(e.target.checked)}
+          />{" "}
+          Transparent capture · Windows administrator consent required
+        </label>
+        <p>
+          {(live?.capture ?? capture)
+            ? "Experimental · only new connections to the approved destination reported by the relay. No game verified. Use only with publisher permission. Disabling may interrupt the session."
+            : "Configure the application to use 127.0.0.1:41402. Restore its original server before disabling."}
+        </p>
+        {!live && profiles.length > 0 && (
+          <div className="saved">
+            {profiles.map((x) => (
+              <div key={x}>
+                <button
+                  disabled={pending}
+                  onClick={() => selectProfile(x)}
+                  title={x}
+                >
+                  {basename(x)} ·{" "}
+                  {apps.some((y) => y.toLowerCase() === x.toLowerCase())
+                    ? "running"
+                    : "saved"}
+                </button>
+                <code>{x}</code>
+                {capture && (
+                  <button
+                    className="activate"
+                    disabled={pending || /valorant/i.test(x)}
+                    onClick={() => {
+                      selectProfile(x);
+                      toggle(x);
+                    }}
+                  >
+                    Enable saved capture
+                  </button>
+                )}
+                <button
+                  disabled={pending}
+                  onClick={() => remember(profiles.filter((y) => y !== x))}
+                >
+                  Forget
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+        {!live &&
+          (games.length > 0 ||
+            apps.some((x) => gameImage.test(basename(x)))) && (
+            <details open>
+              <summary>
+                Game hints · unverified · check publisher policy before use
+              </summary>
+              {[
+                ...new Set([
+                  ...apps.filter((x) => gameImage.test(basename(x))),
+                  ...games,
+                ]),
+              ].map((x) => (
+                <button
+                  key={x}
+                  title={x}
+                  disabled={pending || /valorant/i.test(x)}
+                  onClick={() => selectProfile(x)}
+                >
+                  {basename(x)} ·{" "}
+                  {/valorant/i.test(x)
+                    ? "Policy hold"
+                    : apps.includes(x)
+                      ? "Running"
+                      : "Installed"}
+                </button>
+              ))}
+            </details>
+          )}
+        {/^(java|javaw)\.exe$/i.test(basename(path)) && (
+          <p role="alert">
+            Shared Java runtimes can include unrelated applications. Select an
+            isolated executable before using capture.
+          </p>
+        )}
+        {!live &&
+          children.map((x) => (
+            <button
+              key={x}
+              onClick={() => {
+                choose(x);
+                related([]);
+                notify("");
+              }}
+            >
+              {x}
+            </button>
+          ))}
+        <p>
+          {(live?.capture && !live.confirmed
+            ? "Waiting for relay verification and Windows helper…"
+            : null) ||
+            stats?.route ||
+            (live ? "Starting…" : "Disabled • no local forwarding")}
+        </p>
+        {stats && (
+          <>
+            {stats.paths && (
+              <p>
+                {stats.switches} switches · {stats.rejoins} rejoined paths ·{" "}
+                {stats.copies} additional UDP copies
+              </p>
+            )}
+            <b>
+              {stats.active} active flows　 {stats.bytes.toLocaleString()}{" "}
+              payload bytes　 {stats.udp} UDP packets ·{" "}
+              {stats.units - stats.udp} stream chunks　 {stats.errors} errors　{" "}
+              {stats.rejected} rejected
+            </b>
+            <p>
+              <button
+                onClick={() =>
+                  invoke<string>("export_report")
+                    .then((p) => notify("Saved " + p))
+                    .catch((e) => notify(String(e)))
+                }
+              >
+                Export diagnostics
+              </button>
+              {live?.capture && live.confirmed
+                ? "Capture armed · " + live.app
+                : ""}
+            </p>
+            {stats.paths?.paths.map((p, i) => (
+              <p key={i}>
+                Path {i + 1}{" "}
+                {stats.paths?.active === i ? "· Active" : "· Standby"} ·{" "}
+                {p?.healthy ? "Available" : "Unavailable / testing"} · egress
+                RTT {p?.quality.avg?.toFixed(2) ?? "—"} ms · jitter{" "}
+                {p?.quality.jitter?.toFixed(2) ?? "—"} ms · missed{" "}
+                {p?.quality.loss?.toFixed(1) ?? "—"}%
+              </p>
+            ))}
+            {measure && (
+              <p>
+                {(["direct", "relay"] as const).map((k) => (
+                  <span key={k}>
+                    Destination echo via {k} ·{" "}
+                    {measure[k].avg?.toFixed(2) ?? "—"} ms mean ·{" "}
+                    {measure[k].jitter?.toFixed(2) ?? "—"} ms jitter ·{" "}
+                    {measure[k].loss.toFixed(1)}% missed
+                    <br />
+                  </span>
+                ))}
+              </p>
+            )}
+          </>
+        )}
+      </div>
+    </>
   );
 }
 function App() {
@@ -456,17 +524,8 @@ function App() {
     max = Math.max(1, ...(r?.samples.flat().map((x) => x ?? 0) ?? []));
   return (
     <>
-      <header>
-        <img width="36" src={new URL("./orbit.svg", import.meta.url).href} />{" "}
-        <b>
-          MK <span>ROUTE</span>
-        </b>
-        <small>NETWORK LAB　 /　 0.4</small>
-      </header>
       <Adapter />
-      <section>
-        <div className="hole" />
-        <div className="planet" />
+      <section id="benchmark">
         <article>
           <span>●　INDEPENDENT ECHO TEST</span>
           <h1>Path comparison</h1>Authenticated UDP echo · 40 probes per path
@@ -542,7 +601,10 @@ function App() {
           ),
         )}
       </svg>
-      <h3>Local history</h3>
+      <h3 id="history">Local history</h3>
+      {!runs.length && (
+        <p>No measurements saved. Run a benchmark to start a local history.</p>
+      )}
       {runs.map((x, n) => (
         <button key={n} onClick={() => select(n)} disabled={n === i}>
           {new Date(x.time * 1000).toLocaleString()}
@@ -552,7 +614,9 @@ function App() {
   );
 }
 createRoot(document.getElementById("root")!).render(
-  <Access>
-    <App />
-  </Access>,
+  <>
+    <Access>
+      <App />
+    </Access>
+  </>,
 );

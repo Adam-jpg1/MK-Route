@@ -55,6 +55,12 @@ jobs:
       - run: npm ci
       - run: node release/test-sign.mjs
       - run: npm run build
+      - run: node release/sky-preview.mjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MKRoute-Galaxy-preview
+          path: MK-Route-Galaxy.html
+          if-no-files-found: error
       - run: cargo build --release --locked
       - run: python pipeline.py
       - run: npx tauri build --bundles nsis

@@ -1,3 +1,4 @@
+import Cosmos from "./Cosmos";
 import React, { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 
@@ -78,7 +79,9 @@ export default function Access({ children }: { children: React.ReactNode }) {
     return (
       <>
         <div className="account-strip">
-          Private lab · MK Tweaks access service not configured
+          <span title="MK Tweaks access service not configured">
+            Private lab
+          </span>
         </div>
         {children}
       </>
@@ -100,10 +103,14 @@ export default function Access({ children }: { children: React.ReactNode }) {
   }
   return (
     <main className="access">
+      <Cosmos/>
       <header>
         <img
           width="38"
-          src={new URL("./orbit.svg", import.meta.url).href}
+          src={
+            new URL("./src-tauri/icons/icon.png?no-inline", import.meta.url)
+              .href
+          }
           alt=""
         />
         <b>
@@ -112,8 +119,6 @@ export default function Access({ children }: { children: React.ReactNode }) {
         <small>MK TWEAKS</small>
       </header>
       <section>
-        <div className="hole" />
-        <div className="planet" />
         <article>
           <span>MK TWEAKS　 /　 DEVICE ACCESS</span>
           <h1>Access MK Route</h1>

@@ -17,3 +17,5 @@ windows/mk-test-*/
 
 *.pem
 manifest.sig
+
+/MK-Route-Galaxy.html
